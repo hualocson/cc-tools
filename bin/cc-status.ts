@@ -53,3 +53,28 @@ export function formatRow(r: Row, selected: boolean, cols: number): string {
   const line = `${marker}${fit(r.session, SESS_W)} ${fit(state, STATE_W)} ${fit(r.ver, VER_W)} ${r.title}${you}`;
   return truncate(line, cols);
 }
+
+const HEADER = `  ${"SESSION".padEnd(SESS_W)} ${"STATE".padEnd(STATE_W)} ${"VER".padEnd(VER_W)} TITLE`;
+
+/**
+ * Build the whole frame as one string. Synchronized-output (mode 2026) brackets
+ * an atomic swap; cursor-home + per-line clear-to-EOL overwrite in place (no
+ * full clear → no flicker); a trailing clear-to-end-of-screen drops stale rows
+ * when the table shrinks. `footer` is the dynamic status/help/composer lines.
+ * Pure: returns the string, writing is the caller's job.
+ */
+export function renderFrame(rows: Row[], cursorSession: string, cols: number, footer: string[]): string {
+  const lines: string[] = [truncate(HEADER, cols)];
+  if (rows.length === 0) {
+    lines.push(truncate("  no Claude sessions running", cols));
+  } else {
+    for (const r of rows) lines.push(formatRow(r, r.session === cursorSession, cols));
+  }
+  lines.push("");
+  for (const f of footer) lines.push(truncate(f, cols));
+
+  let frame = "\x1b[?2026h\x1b[H";
+  for (const l of lines) frame += l + "\x1b[K\r\n";
+  frame += "\x1b[J\x1b[?2026l";
+  return frame;
+}

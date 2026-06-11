@@ -2,7 +2,7 @@
 // These never touch tmux or real Claude sessions — they exercise string logic.
 
 import { expect, test } from "bun:test";
-import { formatRow, type Row } from "../bin/cc-status.ts";
+import { formatRow, renderFrame, type Row } from "../bin/cc-status.ts";
 
 const row = (over: Partial<Row> = {}): Row => ({
   session: "bp#710",
@@ -35,4 +35,25 @@ test("formatRow: the calling session is tagged (you)", () => {
 test("formatRow: a row never exceeds the column width", () => {
   const line = formatRow(row({ title: "x".repeat(200) }), false, 40);
   expect([...line].length).toBeLessThanOrEqual(40);
+});
+
+test("renderFrame: wraps the frame in synchronized output and homes the cursor", () => {
+  const frame = renderFrame([row()], "bp#710", 80, ["footer"]);
+  expect(frame.startsWith("\x1b[?2026h")).toBe(true);
+  expect(frame).toContain("\x1b[H");
+  expect(frame.endsWith("\x1b[?2026l")).toBe(true);
+  expect(frame).toContain("\x1b[K");
+  expect(frame).toContain("footer");
+});
+
+test("renderFrame: marks the selected row and includes the others", () => {
+  const rows = [row({ session: "alpha" }), row({ session: "bp#710" })];
+  const frame = renderFrame(rows, "bp#710", 80, []);
+  expect(frame).toContain("▸ bp#710");
+  expect(frame).toContain("  alpha");
+});
+
+test("renderFrame: empty session list shows a placeholder", () => {
+  const frame = renderFrame([], "", 80, ["0 sessions"]);
+  expect(frame).toContain("no Claude sessions running");
 });
