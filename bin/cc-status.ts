@@ -78,3 +78,33 @@ export function renderFrame(rows: Row[], cursorSession: string, cols: number, fo
   frame += "\x1b[J\x1b[?2026l";
   return frame;
 }
+
+/**
+ * Panes + captured screens → sorted Row[]. Sorted by session name (stable, so a
+ * name-tracked cursor stays put across refreshes). A pane absent from prevScreens
+ * compares against its own current frame, so it is never falsely busy on frame 1.
+ * Pure.
+ */
+export function buildRows(
+  panes: Pane[],
+  prevScreens: Map<string, string>,
+  curScreens: Map<string, string>,
+  self: string,
+): Row[] {
+  return panes
+    .map((p) => {
+      const cur = curScreens.get(p.paneId) ?? "";
+      const prev = prevScreens.get(p.paneId) ?? cur;
+      const { busy, timer } = classifyState(prev, cur);
+      return {
+        session: p.session,
+        paneId: p.paneId,
+        busy,
+        timer,
+        ver: p.cmd,
+        title: p.title,
+        isSelf: p.session === self,
+      };
+    })
+    .sort((a, b) => a.session.localeCompare(b.session));
+}
