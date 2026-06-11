@@ -6,7 +6,7 @@
 //   bun run scripts/install.ts [dest-dir]
 //   bun run setup            (package.json script)
 
-import { mkdirSync, readdirSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -20,6 +20,7 @@ for (const f of entries) {
   const name = f.replace(/\.ts$/, ""); // cc-msg.ts -> cc-msg
   const link = join(dest, name);
   const target = join(binDir, f);
+  chmodSync(target, 0o755); // a Write-created tool may lack +x; the link must be runnable
   rmSync(link, { force: true }); // force: also clears a dangling/old symlink
   symlinkSync(target, link);
   console.log(`linked ${link} -> ${target}`);
