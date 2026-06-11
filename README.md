@@ -14,6 +14,7 @@ dispatcher, so adding a new tool is *just dropping a file in `bin/`*.
 bin/
   cc.ts          git-style dispatcher: `cc <name>` runs cc-<name>; `cc help` lists all
   cc-msg.ts      discover + message Claude Code sessions (ls / send / resolve)
+  cc-status.ts   live monitor + control center (idle/busy, jump, message)
 src/
   claude-tmux.ts shared library: detection, resolution, idle-check, delivery
 tests/
@@ -60,6 +61,10 @@ cc-msg send bp#710 "rebased — pull please"   # paste + Enter into that session
 cc-msg send --if-idle --wait 120 bp#710 "…"  # wait up to 2m for it to go idle
 cc-msg send --no-submit bp#710 "draft …"     # stage text, don't press Enter
 cc msg send bp#710 "hi"                        # same thing, via the dispatcher
+
+cc-status                                    # live monitor of all Claude panes
+cc-status --interval 5                       # refresh every 5s
+# in the monitor: ↑/↓ select · Enter jump · m message · q quit
 ```
 
 A pane is detected as Claude when its `pane_current_command` is a version
