@@ -2,7 +2,7 @@
 // Creates throwaway tmux sessions (named cctest-*) and tears them down after.
 
 import { afterAll, expect, test } from "bun:test";
-import { ccPaste, isClaudeCmd, paneIsIdle, resolveTarget, tmux } from "../src/claude-tmux.ts";
+import { capturePane, ccPaste, classifyState, isClaudeCmd, paneIsIdle, resolveTarget, tmux } from "../src/claude-tmux.ts";
 
 const S = `cctest-${process.pid}`;
 const created = new Set<string>();
@@ -66,4 +66,12 @@ test("paneIsIdle: a moving screen is busy", async () => {
 
 test("resolveTarget rejects an unmatched target", async () => {
   expect(resolveTarget(`zzz-no-such-${process.pid}`)).rejects.toThrow();
+});
+
+test("capturePane returns the pane's visible text", async () => {
+  const name = await newSession("cap", "cat");
+  await tmux(["send-keys", "-t", name, "MARKER123"]);
+  await Bun.sleep(200);
+  const screen = await capturePane(name);
+  expect(screen).toContain("MARKER123");
 });

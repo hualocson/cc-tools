@@ -122,6 +122,19 @@ export async function resolveTarget(target: string): Promise<string> {
   throw new CcError(`no Claude session matches "${target}" (try: cc-msg ls)`);
 }
 
+/** The visible text of a target pane (single capture-pane -p, no diff sleep). */
+export async function capturePane(target: string): Promise<string> {
+  return (await tmux(["capture-pane", "-p", "-t", target])).stdout;
+}
+
+/** Per-frame idle/busy classification. Implemented in the next task. */
+export function classifyState(prev: string, cur: string): { busy: boolean; timer: string | null } {
+  const m = cur.match(/\(((?:[0-9]+h )?(?:[0-9]+m )?[0-9]+s) · /);
+  const timer = m ? m[1] : null;
+  const busy = /esc to interrupt/.test(cur) || timer !== null || prev !== cur;
+  return { busy, timer };
+}
+
 /**
  * Is the Claude in <target> idle (at its prompt), not mid-response?
  * Primary signal: the live working line (a parenthesised elapsed timer like
