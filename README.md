@@ -33,6 +33,25 @@ Symlinks, not copies — edits here are live immediately. Bun resolves the
 symlink to the real file before resolving imports, so the tools find `src/`
 with no extra wiring. (`bun link` also works if you prefer `~/.bun/bin`.)
 
+## Changing a tool later
+
+`~/bin/cc-msg` is a **symlink** to `bin/cc-msg.ts` in this repo, so running
+`cc-msg` executes the repo file directly. **Edit the source → the next run uses
+the new code. There is no reinstall step.**
+
+```sh
+cd ~/workspace/cc-tools
+# edit bin/cc-msg.ts (CLI/flags) or src/claude-tmux.ts (shared logic)
+bun test                 # verify
+cc-msg ...               # already running the new version
+git commit -am "…"       # optional: keep history
+```
+
+Re-run `bun run setup` **only** when the symlinks themselves need (re)creating —
+i.e. you added a new tool (`bin/cc-<name>.ts`), set up a new machine, or moved
+this repo (the links are absolute paths and would dangle). `setup` replaces
+dangling/old links cleanly. Changing existing code never needs it.
+
 ## Usage
 
 ```sh
