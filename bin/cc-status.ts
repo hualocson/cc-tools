@@ -118,8 +118,9 @@ const state = {
   rows: [] as Row[],
   cursorSession: "",
   mode: "list" as Mode,
+  target: "", // session pinned when compose starts (so a refresh can't retarget it)
   buffer: "", // compose-mode message text
-  flash: "", // transient one-tick footer message
+  flash: "", // transient footer message, cleared on the next refresh tick
   self: "",
   prevScreens: new Map<string, string>(),
   intervalMs: 2000,
@@ -177,12 +178,12 @@ function shutdown(code: number): void {
 function footer(): string[] {
   if (state.mode === "compose") {
     return [
-      `msg → ${state.cursorSession}  (Ctrl-D send · Esc cancel)`,
+      `msg → ${state.target}  (Ctrl-D send · Esc cancel)`,
       ...state.buffer.split("\n").map((l) => "> " + l),
     ];
   }
   if (state.mode === "confirm") {
-    return [`${state.cursorSession} is busy — send anyway? (y / n)`];
+    return [`${state.target} is busy — send anyway? (y / n)`];
   }
   const busy = state.rows.filter((r) => r.busy).length;
   const help = `${state.rows.length} sessions · ${busy} busy · ↑↓ select · Enter jump · m message · q quit`;
@@ -194,7 +195,7 @@ function render(): void {
 }
 
 async function refresh(): Promise<void> {
-  state.flash = ""; // a flash lives exactly one tick
+  state.flash = ""; // clear last tick's flash (it showed for ~one refresh cycle)
   const panes = await claudePanes();
   const cur = new Map<string, string>();
   await Promise.all(
@@ -208,7 +209,7 @@ async function refresh(): Promise<void> {
   );
   state.rows = buildRows(panes, state.prevScreens, cur, state.self);
   state.prevScreens = cur;
-  if (!state.rows.some((r) => r.session === state.cursorSession)) {
+  if (state.mode === "list" && !state.rows.some((r) => r.session === state.cursorSession)) {
     state.cursorSession = state.rows[0]?.session ?? "";
   }
   render();
@@ -231,11 +232,15 @@ function jump(): void {
 }
 
 async function send(): Promise<void> {
-  const dest = state.cursorSession;
+  const dest = state.target;
   state.mode = "list";
-  if (dest === state.self) {
+  if (!state.buffer.trim()) {
+    // nothing typed — just cancel quietly
+  } else if (!dest || !state.rows.some((r) => r.session === dest)) {
+    state.flash = `target ${dest || "?"} is gone — not sent`;
+  } else if (dest === state.self) {
     state.flash = "refusing to message your own session";
-  } else if (state.buffer.trim()) {
+  } else {
     await ccPaste(dest, state.buffer, true);
     state.flash = `delivered to ${dest}`;
   }
@@ -244,7 +249,7 @@ async function send(): Promise<void> {
 }
 
 function attemptSend(): void {
-  const row = state.rows.find((r) => r.session === state.cursorSession);
+  const row = state.rows.find((r) => r.session === state.target);
   if (row?.busy) {
     state.mode = "confirm";
     render();
@@ -272,6 +277,7 @@ function onKey(str: string | undefined, key: { name?: string; ctrl?: boolean; me
       case "m":
         if (state.rows.length) {
           state.mode = "compose";
+          state.target = state.cursorSession;
           state.buffer = "";
           state.flash = "";
         }
