@@ -1,0 +1,15 @@
+{
+  "name": "cc-tools",
+  "version": "0.1.0",
+  "description": "CLI tools for orchestrating Claude Code instances running in tmux sessions",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "cc": "./bin/cc.ts",
+    "cc-msg": "./bin/cc-msg.ts"
+  },
+  "scripts": {
+    "test": "bun test",
+    "setup": "bun run scripts/install.ts"
+  }
+}

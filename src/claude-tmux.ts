@@ -1,0 +1,156 @@
+// claude-tmux.ts — shared primitives for cc-* tools that discover and message
+// Claude Code instances running inside tmux sessions.
+//
+// Tools import these directly (Bun resolves the install symlink before resolving
+// imports, so `../src/claude-tmux.ts` works even when run via ~/bin/cc-msg).
+// Functions return data and throw CcError for user-facing failures; the calling
+// tool catches CcError and prints "<prog>: <message>".
+
+export interface Pane {
+  session: string;
+  paneId: string;
+  cmd: string;
+  title: string;
+  path: string;
+}
+
+/** A user-facing error: tools print its message with their name and exit 1. */
+export class CcError extends Error {}
+
+/** Run tmux with array args (no shell quoting pitfalls). Returns stdout + exit code. */
+export async function tmux(
+  args: string[],
+  opts: { input?: string } = {},
+): Promise<{ stdout: string; code: number }> {
+  const proc = Bun.spawn(["tmux", ...args], {
+    stdin: opts.input !== undefined ? new TextEncoder().encode(opts.input) : "ignore",
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+  const stdout = await new Response(proc.stdout).text();
+  const code = await proc.exited;
+  return { stdout, code };
+}
+
+/** Throw unless tmux is installed and a server is running. Call once at startup. */
+export async function requireTmux(): Promise<void> {
+  if (!Bun.which("tmux")) throw new CcError("tmux is not installed");
+  if ((await tmux(["has-session"])).code !== 0) throw new CcError("no tmux server running");
+}
+
+/**
+ * True when a pane_current_command looks like a Claude Code version (e.g. 2.1.170).
+ * Claude renames its process to the version string; shells report zsh/bash/etc.
+ */
+export function isClaudeCmd(cmd: string): boolean {
+  return /^[0-9]+\.[0-9]+\.[0-9]+$/.test(cmd);
+}
+
+/** Every Claude pane on the local tmux server. The data spine for discovery. */
+export async function claudePanes(): Promise<Pane[]> {
+  const fmt = [
+    "#{session_name}",
+    "#{pane_id}",
+    "#{pane_current_command}",
+    "#{pane_title}",
+    "#{pane_current_path}",
+  ].join("\t");
+  const { stdout } = await tmux(["list-panes", "-a", "-F", fmt]);
+  const panes: Pane[] = [];
+  for (const line of stdout.split("\n")) {
+    if (!line) continue;
+    const [session, paneId, cmd, title, path] = line.split("\t");
+    if (isClaudeCmd(cmd)) panes.push({ session, paneId, cmd, title, path });
+  }
+  return panes;
+}
+
+/** The session this tool is being called from (so tools can avoid self-targeting). */
+export async function selfSession(): Promise<string> {
+  const { stdout, code } = await tmux(["display-message", "-p", "#{session_name}"]);
+  return code === 0 ? stdout.trim() : "";
+}
+
+/**
+ * Resolve a user target to a single tmux send target (session name or %pane-id).
+ * Match order: exact session name -> lookup-key prefix (bp#704) -> unique
+ * substring -> worktree-path fallback, which maps an off-convention session (a
+ * bare "710" living in ~/.worktrees/bp/710) back to its bp#710 lookup key.
+ * Throws CcError on no-match or ambiguity.
+ */
+export async function resolveTarget(target: string): Promise<string> {
+  const rows = await claudePanes();
+  if (rows.length === 0) throw new CcError("no Claude Code sessions are running");
+
+  // Raw pane id — the multi-window escape hatch.
+  if (target.startsWith("%")) {
+    if (rows.some((p) => p.paneId === target)) return target;
+    throw new CcError(`no Claude pane with id ${target}`);
+  }
+
+  const sessions = [...new Set(rows.map((p) => p.session))];
+  const tiers: Array<[string, string[]]> = [
+    ["is ambiguous — matches", sessions.filter((s) => s === target)],
+    ["is ambiguous — matches", sessions.filter((s) => s.startsWith(target))],
+    ["is ambiguous — matches", sessions.filter((s) => s.includes(target))],
+  ];
+  for (const [label, cand] of tiers) {
+    if (cand.length === 1) return cand[0];
+    if (cand.length > 1) {
+      throw new CcError(`"${target}" ${label}:\n${cand.map((s) => "  " + s).join("\n")}`);
+    }
+  }
+
+  // Fallback: lookup-key "<alias>#<number>" whose live session is off-convention.
+  const m = target.match(/^([a-z0-9-]+)#([0-9]+)$/);
+  if (m) {
+    const [, alias, num] = m;
+    const byPath = [
+      ...new Set(
+        rows
+          .filter((p) => p.path.endsWith(`/${alias}/${num}`) || p.path.includes(`/${alias}/${num}/`))
+          .map((p) => p.session),
+      ),
+    ];
+    if (byPath.length === 1) return byPath[0];
+    if (byPath.length > 1) {
+      throw new CcError(
+        `"${target}" matches multiple sessions by worktree path:\n${byPath.map((s) => "  " + s).join("\n")}`,
+      );
+    }
+  }
+  throw new CcError(`no Claude session matches "${target}" (try: cc-msg ls)`);
+}
+
+/**
+ * Is the Claude in <target> idle (at its prompt), not mid-response?
+ * Primary signal: the live working line (a parenthesised elapsed timer like
+ * "(53s · " / "(6m 41s · ", or the "esc to interrupt" hint) shows only while
+ * generating. Backstop: a 0.6s screen diff — a generating TUI keeps moving.
+ * Biased toward "busy" when unsure (a false "idle" injects mid-response).
+ */
+export async function paneIsIdle(target: string): Promise<boolean> {
+  const capture = async () => (await tmux(["capture-pane", "-p", "-t", target])).stdout;
+  const a = await capture();
+  if (/esc to interrupt|\(([0-9]+h )?([0-9]+m )?[0-9]+s · /.test(a)) return false;
+  await Bun.sleep(600);
+  return a === (await capture());
+}
+
+/**
+ * Deliver <msg> to a resolved tmux <dest>. submit (default true) presses Enter;
+ * false leaves the text in the input box unsent. Multi-line safe: load-buffer /
+ * paste-buffer avoids the mangling send-keys <text> causes, and the capture-pane
+ * settle loop lets the TUI flush the paste before Enter races ahead of it.
+ */
+export async function ccPaste(dest: string, msg: string, submit = true): Promise<void> {
+  const buf = `cc-${process.pid}`;
+  await tmux(["load-buffer", "-b", buf, "-"], { input: msg });
+  await tmux(["paste-buffer", "-t", dest, "-b", buf, "-d"]);
+  const firstLine = msg.split("\n")[0];
+  for (let i = 0; i < 10; i++) {
+    if ((await tmux(["capture-pane", "-p", "-t", dest, "-S", "-50"])).stdout.includes(firstLine)) break;
+    await Bun.sleep(100);
+  }
+  if (submit) await tmux(["send-keys", "-t", dest, "Enter"]);
+}

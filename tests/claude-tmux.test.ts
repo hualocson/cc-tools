@@ -1,0 +1,69 @@
+// Unit tests for src/claude-tmux.ts. Run: bun test
+// Creates throwaway tmux sessions (named cctest-*) and tears them down after.
+
+import { afterAll, expect, test } from "bun:test";
+import { ccPaste, isClaudeCmd, paneIsIdle, resolveTarget, tmux } from "../src/claude-tmux.ts";
+
+const S = `cctest-${process.pid}`;
+const created = new Set<string>();
+
+async function newSession(suffix: string, cmd: string): Promise<string> {
+  const name = `${S}${suffix}`;
+  await tmux(["new-session", "-d", "-s", name, cmd]);
+  created.add(name);
+  await Bun.sleep(300);
+  return name;
+}
+
+afterAll(async () => {
+  for (const s of created) await tmux(["kill-session", "-t", s]);
+});
+
+test("isClaudeCmd recognises version strings only", () => {
+  expect(isClaudeCmd("2.1.170")).toBe(true);
+  expect(isClaudeCmd("zsh")).toBe(false);
+  expect(isClaudeCmd("")).toBe(false);
+});
+
+test("ccPaste submit=true appends a newline (6 bytes)", async () => {
+  const out = `/tmp/${S}-a.out`;
+  const name = await newSession("a", `cat > ${out}`);
+  await ccPaste(name, "hello", true);
+  await Bun.sleep(200);
+  await tmux(["send-keys", "-t", name, "C-d"]);
+  await Bun.sleep(300);
+  expect((await Bun.file(out).text()).length).toBe(6);
+});
+
+test("ccPaste submit=false leaves it unsent (5 bytes)", async () => {
+  const out = `/tmp/${S}-b.out`;
+  const name = await newSession("b", `cat > ${out}`);
+  await ccPaste(name, "hello", false);
+  await Bun.sleep(200);
+  await tmux(["send-keys", "-t", name, "C-d"]);
+  await Bun.sleep(300);
+  expect((await Bun.file(out).text()).length).toBe(5);
+});
+
+test("paneIsIdle: a still shell is idle", async () => {
+  const name = await newSession("i", "sh");
+  await Bun.sleep(100);
+  expect(await paneIsIdle(name)).toBe(true);
+});
+
+test("paneIsIdle: a working-line keyword is busy", async () => {
+  const name = await newSession("k", "cat");
+  await tmux(["send-keys", "-t", name, "esc to interrupt", "Enter"]);
+  await Bun.sleep(300);
+  expect(await paneIsIdle(name)).toBe(false);
+});
+
+test("paneIsIdle: a moving screen is busy", async () => {
+  const name = await newSession("m", "bash -c 'while :; do date +%s.%N; sleep 0.05; done'");
+  await Bun.sleep(100);
+  expect(await paneIsIdle(name)).toBe(false);
+});
+
+test("resolveTarget rejects an unmatched target", async () => {
+  expect(resolveTarget(`zzz-no-such-${process.pid}`)).rejects.toThrow();
+});
