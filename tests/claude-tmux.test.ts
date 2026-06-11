@@ -75,3 +75,27 @@ test("capturePane returns the pane's visible text", async () => {
   const screen = await capturePane(name);
   expect(screen).toContain("MARKER123");
 });
+
+test("classifyState: working-line keyword is busy", () => {
+  expect(classifyState("x", "y\nesc to interrupt\n").busy).toBe(true);
+});
+
+test("classifyState: parses the elapsed timer", () => {
+  expect(classifyState("a", "(53s · esc").timer).toBe("53s");
+  expect(classifyState("a", "(6m 41s · esc").timer).toBe("6m 41s");
+  expect(classifyState("a", "(1h 2m 3s · esc").timer).toBe("1h 2m 3s");
+});
+
+test("classifyState: a timer means busy", () => {
+  expect(classifyState("(53s · esc", "(53s · esc").busy).toBe(true);
+});
+
+test("classifyState: identical quiet frames are idle", () => {
+  const r = classifyState("> prompt", "> prompt");
+  expect(r.busy).toBe(false);
+  expect(r.timer).toBe(null);
+});
+
+test("classifyState: a changed frame is busy", () => {
+  expect(classifyState("frame a", "frame b").busy).toBe(true);
+});

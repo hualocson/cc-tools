@@ -127,7 +127,13 @@ export async function capturePane(target: string): Promise<string> {
   return (await tmux(["capture-pane", "-p", "-t", target])).stdout;
 }
 
-/** Per-frame idle/busy classification. Implemented in the next task. */
+/**
+ * Per-frame idle/busy classification for the live monitor. Busy when the
+ * current capture shows a working line (the "esc to interrupt" hint or a
+ * "(<elapsed> · " timer) or differs from the previous frame — successive frames
+ * are the movement diff, so this needs no 0.6s sleep. `timer` is the parsed
+ * elapsed string (e.g. "53s", "6m 41s") when present, else null.
+ */
 export function classifyState(prev: string, cur: string): { busy: boolean; timer: string | null } {
   const m = cur.match(/\(((?:[0-9]+h )?(?:[0-9]+m )?[0-9]+s) · /);
   const timer = m ? m[1] : null;
