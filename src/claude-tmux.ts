@@ -187,6 +187,11 @@ export interface PreviewOpts {
   pid: number;
 }
 
+/** The read-only watch key-table the preview popup starts in. */
+const WATCH_TABLE = "ccpreview";
+/** The forwarding key-table the preview popup switches into for transcript mode. */
+const TRANSCRIPT_TABLE = "ccpreview-t";
+
 /**
  * Build the `tmux display-popup` argv (for tmux(...)) that shows the EXACT
  * selected pane live and read-only. The inner shell script creates a throwaway
@@ -208,10 +213,6 @@ export function previewPopupArgs(o: PreviewOpts): string[] {
   return ["display-popup", "-w", "90%", "-h", "90%", "-T", `${o.label} · ${o.state}`, "-E", inner];
 }
 
-/** The read-only watch key-table the preview popup starts in. */
-const WATCH_TABLE = "ccpreview";
-/** The forwarding key-table the preview popup switches into for transcript mode. */
-const TRANSCRIPT_TABLE = "ccpreview-t";
 /** tmux command separator inside ONE binding (literal backslash-semicolon). A bare
  * ";" argv element would split into a separate top-level command instead. */
 const SEQ = "\\;";
