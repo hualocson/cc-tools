@@ -76,6 +76,15 @@ export function truncateMiddle(s: string, n: number): string {
   return a.slice(0, head).join("") + "…" + a.slice(a.length - tail).join("");
 }
 
+// Orchestrator branches follow `dev-<type>-<description>`. Strip the boilerplate
+// `dev-<type>-` head (e.g. `dev-chore-`) only when a non-empty description follows.
+const BRANCH_PREFIX_RE = /^dev-[^-]+-(?=.)/;
+
+/** Drop a leading `dev-<type>-` prefix from a branch; pass anything else through. Pure. */
+export function stripBranchPrefix(branch: string): string {
+  return branch.replace(BRANCH_PREFIX_RE, "");
+}
+
 /**
  * The STATE-column text for a row's state. Pure. `unknown` is the first-frame
  * placeholder — only one frame seen, not enough to classify yet.

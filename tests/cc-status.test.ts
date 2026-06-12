@@ -217,3 +217,14 @@ test("truncateMiddle: odd leftover budget biases the extra cell to the tail", ()
   expect([...out].length).toBe(8);
   expect(out).toBe("abc…ghij");
 });
+
+test("stripBranchPrefix: drops a leading dev-<type>- prefix", () => {
+  expect(stripBranchPrefix("dev-chore-enhance-spec-721")).toBe("enhance-spec-721");
+  expect(stripBranchPrefix("dev-feat-x")).toBe("x");
+});
+
+test("stripBranchPrefix: leaves non-matching branches untouched", () => {
+  expect(stripBranchPrefix("enhance-spec-721")).toBe("enhance-spec-721"); // no dev- head
+  expect(stripBranchPrefix("dev-chore")).toBe("dev-chore"); // nothing after the type
+  expect(stripBranchPrefix("dev-chore-")).toBe("dev-chore-"); // empty rest
+});
