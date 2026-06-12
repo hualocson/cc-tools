@@ -64,6 +64,13 @@ test("paneIsIdle: a moving screen is busy", async () => {
   expect(await paneIsIdle(name)).toBe(false);
 });
 
+test("paneIsIdle: a waiting menu is not idle", async () => {
+  const name = await newSession("w", "cat");
+  await tmux(["send-keys", "-t", name, "❯ 1. Yes", "Enter"]);
+  await Bun.sleep(300);
+  expect(await paneIsIdle(name)).toBe(false);
+});
+
 test("resolveTarget rejects an unmatched target", async () => {
   expect(resolveTarget(`zzz-no-such-${process.pid}`)).rejects.toThrow();
 });

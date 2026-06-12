@@ -168,16 +168,16 @@ export function isWaitingPrompt(capture: string): boolean {
 }
 
 /**
- * Is the Claude in <target> idle (at its prompt), not mid-response?
- * Primary signal: the live working line (a parenthesised elapsed timer like
- * "(53s · " / "(6m 41s · ", or the "esc to interrupt" hint) shows only while
- * generating. Backstop: a 0.6s screen diff — a generating TUI keeps moving.
- * Biased toward "busy" when unsure (a false "idle" injects mid-response).
+ * Is the Claude in <target> idle (at its prompt), not mid-response AND not blocked
+ * on a prompt? Working-line signal (timer / "esc to interrupt") → not idle; a
+ * blocking prompt (isWaitingPrompt) → not idle (a menu answer isn't a paste);
+ * else a 0.6s screen diff. Biased toward "not idle" (a false "idle" injects).
  */
 export async function paneIsIdle(target: string): Promise<boolean> {
   const capture = async () => (await tmux(["capture-pane", "-p", "-t", target])).stdout;
   const a = await capture();
   if (/esc to interrupt|\(([0-9]+h )?([0-9]+m )?[0-9]+s · /.test(a)) return false;
+  if (isWaitingPrompt(a)) return false;
   await Bun.sleep(600);
   return a === (await capture());
 }
