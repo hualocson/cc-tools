@@ -7,7 +7,9 @@ import {
   ccPaste,
   claudePanes,
   classifyState,
+  formatElapsed,
   livePreview,
+  newestTranscriptMtime,
   type Pane,
   requireTmux,
   selfPane,
@@ -266,6 +268,8 @@ const state = {
   flash: "", // transient footer message, cleared on the next refresh tick
   selfPane: "",
   prevScreens: new Map<string, string>(),
+  prevState: new Map<string, Row["state"]>(),
+  idleSince: new Map<string, number>(),
   intervalMs: 1000,
 };
 
@@ -289,7 +293,7 @@ In the monitor:
 
 Detection matches cc-msg: a pane is "Claude" when pane_current_command looks like
 a version (e.g. 2.1.170). States: "● busy <elapsed>", "◆ waiting" (blocked on a
-prompt — needs you), "○ idle", and "· …" (just appeared, still classifying).`;
+prompt — needs you), "○ idle <elapsed>", and "· …" (just appeared, still classifying).`;
 
 function setup(): void {
   OUT.write("\x1b[?1049h"); // alternate screen
@@ -359,6 +363,41 @@ async function refresh(): Promise<void> {
   );
   state.rows = buildRows(panes, state.prevScreens, cur, state.selfPane);
   state.prevScreens = cur;
+
+  // Idle clock: seed already-idle/unique-cwd panes from their transcript mtime,
+  // then format each idle row's elapsed once it passes the threshold.
+  const now = Date.now();
+  const paneCwd = new Map(panes.map((p) => [p.paneId, p.path]));
+  const cwdCount = new Map<string, number>();
+  for (const cwd of paneCwd.values()) cwdCount.set(cwd, (cwdCount.get(cwd) ?? 0) + 1);
+  // Pre-resolve mtimes only for the panes trackIdle might seed from disk:
+  // already-idle (prev not busy/waiting), unseeded, on a unique cwd.
+  const mtimeCache = new Map<string, number | null>();
+  await Promise.all(
+    state.rows
+      .filter((r) => {
+        if (r.state !== "idle" || state.idleSince.has(r.paneId)) return false;
+        const prev = state.prevState.get(r.paneId);
+        if (prev === "busy" || prev === "waiting") return false;
+        return (cwdCount.get(paneCwd.get(r.paneId) ?? "") ?? 0) === 1;
+      })
+      .map(async (r) => {
+        const cwd = paneCwd.get(r.paneId) ?? "";
+        if (!mtimeCache.has(cwd)) mtimeCache.set(cwd, await newestTranscriptMtime(cwd));
+      }),
+  );
+  trackIdle(state.rows, paneCwd, state.prevState, state.idleSince, now, (cwd) =>
+    mtimeCache.get(cwd) ?? null,
+  );
+  for (const r of state.rows) {
+    if (r.state === "idle") {
+      const since = state.idleSince.get(r.paneId);
+      if (since !== undefined && now - since >= IDLE_TIMER_THRESHOLD_MS) {
+        r.timer = formatElapsed(now - since);
+      }
+    }
+  }
+
   if (state.mode === "list" && !state.rows.some((r) => r.paneId === state.cursorPane)) {
     state.cursorPane = state.rows[0]?.paneId ?? "";
   }
