@@ -73,6 +73,13 @@ resolve by exact session name → lookup-key prefix (`bp#710`) → unique substr
 → worktree-path fallback (`bp#710` finds a bare session named `710` in
 `~/.worktrees/bp/710`). See `cc-msg help` for the full surface.
 
+Each Claude is identified by its tmux **pane**, so multiple Claudes in one
+session (split panes or several windows) are handled individually: `cc-status`
+lists them as separate rows — disambiguated with a `⟨w<n>⟩` suffix — and
+selects, jumps to, and messages the chosen pane. `cc-msg send` refuses an
+ambiguous session and lists the panes, so you target the exact one by its
+pane id (`cc-msg send %395 "…"`).
+
 ## Adding a tool
 
 1. Create `bin/cc-<name>.ts` (with `#!/usr/bin/env bun`). Keep the header line

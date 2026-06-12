@@ -71,7 +71,7 @@ const pane = (over: Partial<Pane> = {}): Pane => ({
   ...over,
 });
 
-test("buildRows: sorts by session name and flags self", () => {
+test("buildRows: sorts by session name", () => {
   const panes = [pane({ session: "bp#710", paneId: "%1" }), pane({ session: "alpha", paneId: "%2" })];
   const cur = new Map([["%1", "quiet"], ["%2", "quiet"]]);
   const rows = buildRows(panes, cur, cur, "alpha");
