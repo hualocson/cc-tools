@@ -3,6 +3,7 @@
 
 import {
   CcError,
+  ambiguousSessionError,
   ccPaste,
   claudePanes,
   paneIsIdle,
@@ -36,7 +37,10 @@ send flags (before <target>):
   4. a raw tmux pane id               %37
 
 Detection: a pane is "Claude" when pane_current_command looks like a version
-(e.g. 2.1.170). Shell panes report zsh/bash and are ignored.`;
+(e.g. 2.1.170). Shell panes report zsh/bash and are ignored.
+
+A session with more than one Claude (split panes / multiple windows) is
+ambiguous for send — cc-msg refuses and lists the panes; use the %paneid.`;
 
 async function cmdLs(): Promise<void> {
   const [self, panes] = await Promise.all([selfSession(), claudePanes()]);
@@ -84,6 +88,14 @@ async function cmdSend(args: string[]): Promise<void> {
   if (!msg) die("empty message");
 
   const dest = await resolveTarget(target);
+  // A session can hold more than one Claude (split panes / multiple windows).
+  // resolveTarget yields a session name, and send-keys -t <session> only reaches
+  // its ACTIVE pane — so refuse rather than silently deliver to the wrong Claude.
+  // (A raw %paneid target, dest starting with "%", is already precise — skip it.)
+  if (!dest.startsWith("%")) {
+    const err = ambiguousSessionError(dest, await claudePanes());
+    if (err) throw new CcError(err);
+  }
   if (dest === (await selfSession())) die(`refusing to message your own session (${dest})`);
 
   // --if-idle: only deliver when the target Claude is at its prompt. With --wait,
