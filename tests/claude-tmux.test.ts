@@ -371,18 +371,18 @@ test("trackIdle: panes that vanished are forgotten", () => {
 });
 
 test("colorStateColumn wraps the STATE column span, no-ops on short lines", () => {
-  // Layout: STATE_COL = 2 (marker) + 30 (SESS_W) + 1 (separator) = 33; STATE_W = 24 → span [33, 57)
+  // Layout: STATE_COL = 2 (marker) + 38 (SESS_W) + 1 (separator) = 41; STATE_W = 16 → span [41, 57)
   const line = "x".repeat(60);
   expect(colorStateColumn(line, "\x1b[32m")).toBe(
-    "x".repeat(33) + "\x1b[32m" + "x".repeat(24) + "\x1b[0m" + "x".repeat(3),
+    "x".repeat(41) + "\x1b[32m" + "x".repeat(16) + "\x1b[0m" + "x".repeat(3),
   );
   expect(colorStateColumn("short", "\x1b[32m")).toBe("short"); // shorter than STATE_COL → unchanged
 });
 
 test("colorStateColumn clamps the reset when the line ends mid-column", () => {
-  const line = "y".repeat(40); // column span [33, 57) but the line ends at 40
+  const line = "y".repeat(50); // column span [41, 57) but the line ends at 50
   expect(colorStateColumn(line, "\x1b[32m")).toBe(
-    "y".repeat(33) + "\x1b[32m" + "y".repeat(7) + "\x1b[0m",
+    "y".repeat(41) + "\x1b[32m" + "y".repeat(9) + "\x1b[0m",
   );
 });
 

@@ -36,8 +36,8 @@ export interface Row {
   label: string; // SESSION column text; gets a ⟨w<n>⟩ suffix when the session repeats
 }
 
-const SESS_W = 30;
-const STATE_W = 24;
+const SESS_W = 38;
+const STATE_W = 16;
 const VER_W = 8;
 const STATE_COL = 2 + SESS_W + 1; // codepoint index where the STATE column starts (marker + name + separator)
 
