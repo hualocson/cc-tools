@@ -64,6 +64,23 @@ test("renderFrame: marks the selected row and includes the others", () => {
   expect(frame).toContain("  alpha");
 });
 
+test("renderFrame: a duplicate session renders a header and w<n> children", () => {
+  const rows = [
+    row({ session: "bp#710", paneId: "%1", windowIndex: "1", label: "bp#710 ⟨w1⟩" }),
+    row({ session: "bp#710", paneId: "%2", windowIndex: "2", label: "bp#710 ⟨w2⟩" }),
+  ];
+  const frame = renderFrame(rows, "%1", 80, []);
+  expect(frame).toContain("bp#710  (2 · 0 busy)"); // the group header
+  expect(frame).toContain("w1");
+  expect(frame).toContain("w2");
+});
+
+test("renderFrame: a single-Claude session shows no header", () => {
+  const frame = renderFrame([row({ session: "solo", paneId: "%1", label: "solo" })], "%1", 80, []);
+  expect(frame).not.toContain("(1 · "); // no "(count · busy)" header for a singleton
+  expect(frame).toContain("solo");
+});
+
 test("renderFrame: empty session list shows a placeholder", () => {
   const frame = renderFrame([], "", 80, ["0 sessions"]);
   expect(frame).toContain("no Claude sessions running");

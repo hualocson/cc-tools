@@ -75,8 +75,9 @@ resolve by exact session name → lookup-key prefix (`bp#710`) → unique substr
 
 Each Claude is identified by its tmux **pane**, so multiple Claudes in one
 session (split panes or several windows) are handled individually: `cc-status`
-lists them as separate rows — disambiguated with a `⟨w<n>⟩` suffix — and
-selects, jumps to, and messages the chosen pane. `cc-msg send` refuses an
+groups them under a bold session header (`bp#710  (2 · 1 busy)`) with each pane
+as an indented `w<n>` child row, and selects, jumps to, and messages the chosen
+pane. `cc-msg send` refuses an
 ambiguous session and lists the panes, so you target the exact one by its
 pane id (`cc-msg send %395 "…"`).
 

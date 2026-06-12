@@ -121,7 +121,10 @@ export function renderFrame(rows: Row[], cursorPane: string, cols: number, foote
   if (rows.length === 0) {
     lines.push(truncate("  no Claude sessions running", cols));
   } else {
-    for (const r of rows) lines.push(formatRow(r, r.paneId === cursorPane, cols));
+    for (const d of buildDisplay(rows)) {
+      if (d.kind === "header") lines.push(formatHeader(d, cols));
+      else lines.push(formatRow(d.row, d.row.paneId === cursorPane, cols, d.grouped));
+    }
   }
   lines.push("");
   for (const f of footer) lines.push(truncate(f, cols));
