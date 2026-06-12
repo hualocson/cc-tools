@@ -74,7 +74,11 @@ working here:
   a live working line (a parenthesised elapsed timer like `(53s · ` or the `esc
   to interrupt` hint), or if the screen changes across a 0.6s diff. Biased toward
   "busy" — a false "busy" only skips a send, but a false "idle" injects into a
-  generating agent.
+  generating agent. Also treats a **blocking prompt** (a numbered `❯ 1. Yes` menu
+  or a "Do you want to proceed?" phrase, via `isWaitingPrompt`) as *not idle* — a
+  paste can't answer a menu. The monitor surfaces this as a distinct `waiting`
+  state; `classifyState` returns `busy`/`waiting`/`idle` and `cc-status` adds an
+  `unknown` first-frame placeholder.
 - **Target resolution** (`resolveTarget`) order: exact session name → lookup-key
   prefix (`bp#704`) → unique substring → worktree-path fallback, which maps an
   off-convention session (a bare `710` living in `~/.worktrees/bp/710`) back to
