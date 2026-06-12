@@ -9,7 +9,7 @@ import {
   classifyState,
   type Pane,
   requireTmux,
-  selfSession,
+  selfPane,
   tmux,
 } from "../src/claude-tmux.ts";
 import { emitKeypressEvents } from "node:readline";
@@ -129,12 +129,12 @@ type Mode = "list" | "compose" | "confirm";
 
 const state = {
   rows: [] as Row[],
-  cursorSession: "",
+  cursorPane: "",
   mode: "list" as Mode,
-  target: "", // session pinned when compose starts (so a refresh can't retarget it)
+  targetPane: "", // pane pinned when compose starts (so a refresh can't retarget it)
   buffer: "", // compose-mode message text
   flash: "", // transient footer message, cleared on the next refresh tick
-  self: "",
+  selfPane: "",
   prevScreens: new Map<string, string>(),
   intervalMs: 2000,
 };
@@ -190,13 +190,15 @@ function shutdown(code: number): void {
 
 function footer(): string[] {
   if (state.mode === "compose") {
+    const t = state.rows.find((r) => r.paneId === state.targetPane);
     return [
-      `msg → ${state.target}  (Ctrl-D send · Esc cancel)`,
+      `msg → ${t?.label ?? state.targetPane}  (Ctrl-D send · Esc cancel)`,
       ...state.buffer.split("\n").map((l) => "> " + l),
     ];
   }
   if (state.mode === "confirm") {
-    return [`${state.target} is busy — send anyway? (y / n)`];
+    const t = state.rows.find((r) => r.paneId === state.targetPane);
+    return [`${t?.label ?? state.targetPane} is busy — send anyway? (y / n)`];
   }
   const busy = state.rows.filter((r) => r.busy).length;
   const help = `${state.rows.length} sessions · ${busy} busy · ↑↓ select · Enter jump · m message · q quit`;
@@ -204,7 +206,7 @@ function footer(): string[] {
 }
 
 function render(): void {
-  OUT.write(renderFrame(state.rows, state.cursorSession, OUT.columns ?? 80, footer()));
+  OUT.write(renderFrame(state.rows, state.cursorPane, OUT.columns ?? 80, footer()));
 }
 
 async function refresh(): Promise<void> {
@@ -220,49 +222,53 @@ async function refresh(): Promise<void> {
       }
     }),
   );
-  state.rows = buildRows(panes, state.prevScreens, cur, state.self);
+  state.rows = buildRows(panes, state.prevScreens, cur, state.selfPane);
   state.prevScreens = cur;
-  if (state.mode === "list" && !state.rows.some((r) => r.session === state.cursorSession)) {
-    state.cursorSession = state.rows[0]?.session ?? "";
+  if (state.mode === "list" && !state.rows.some((r) => r.paneId === state.cursorPane)) {
+    state.cursorPane = state.rows[0]?.paneId ?? "";
   }
   render();
 }
 
 function moveCursor(delta: number): void {
-  const i = state.rows.findIndex((r) => r.session === state.cursorSession);
+  const i = state.rows.findIndex((r) => r.paneId === state.cursorPane);
   const ni = Math.max(0, Math.min(state.rows.length - 1, (i < 0 ? 0 : i) + delta));
-  state.cursorSession = state.rows[ni]?.session ?? state.cursorSession;
+  state.cursorPane = state.rows[ni]?.paneId ?? state.cursorPane;
 }
 
-function jump(): void {
-  if (!state.cursorSession) return;
+async function jump(): Promise<void> {
+  const row = state.rows.find((r) => r.paneId === state.cursorPane);
+  if (!row) return;
   if (!process.env.TMUX) {
     state.flash = "not inside tmux — can't switch";
     render();
     return;
   }
-  tmux(["switch-client", "-t", state.cursorSession]);
+  await tmux(["select-window", "-t", row.paneId]);
+  await tmux(["select-pane", "-t", row.paneId]);
+  await tmux(["switch-client", "-t", row.session]);
 }
 
 async function send(): Promise<void> {
-  const dest = state.target;
+  const dest = state.targetPane;
   state.mode = "list";
   if (!state.buffer.trim()) {
-    // nothing typed — just cancel quietly
-  } else if (!dest || !state.rows.some((r) => r.session === dest)) {
+    // nothing typed — cancel quietly
+  } else if (!dest || !state.rows.some((r) => r.paneId === dest)) {
     state.flash = `target ${dest || "?"} is gone — not sent`;
-  } else if (dest === state.self) {
-    state.flash = "refusing to message your own session";
+  } else if (dest === state.selfPane) {
+    state.flash = "refusing to message your own pane";
   } else {
     await ccPaste(dest, state.buffer, true);
-    state.flash = `delivered to ${dest}`;
+    const t = state.rows.find((r) => r.paneId === dest);
+    state.flash = `delivered to ${t?.label ?? dest}`;
   }
   state.buffer = "";
   render();
 }
 
 function attemptSend(): void {
-  const row = state.rows.find((r) => r.session === state.target);
+  const row = state.rows.find((r) => r.paneId === state.targetPane);
   if (row?.busy) {
     state.mode = "confirm";
     render();
@@ -286,11 +292,11 @@ function onKey(str: string | undefined, key: { name?: string; ctrl?: boolean; me
         moveCursor(1);
         break;
       case "return":
-        return jump();
+        return void jump();
       case "m":
         if (state.rows.length) {
           state.mode = "compose";
-          state.target = state.cursorSession;
+          state.targetPane = state.cursorPane;
           state.buffer = "";
           state.flash = "";
         }
@@ -343,7 +349,7 @@ function parseArgs(): void {
 
 async function main(): Promise<void> {
   parseArgs();
-  state.self = await selfSession();
+  state.selfPane = await selfPane();
   setup();
   await refresh();
   timer = setInterval(() => void refresh().catch(() => {}), state.intervalMs);
