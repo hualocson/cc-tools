@@ -64,7 +64,7 @@ cc msg send bp#710 "hi"                        # same thing, via the dispatcher
 
 cc-status                                    # live monitor of all Claude panes
 cc-status --interval 5                       # refresh every 5s
-# in the monitor: ↑/↓ select · Enter jump · m message · q quit
+# in the monitor: ↑/↓ select · Enter preview (live popup) · g jump · m message · q quit
 ```
 
 A pane is detected as Claude when its `pane_current_command` is a version
@@ -79,6 +79,10 @@ lists them as separate rows — disambiguated with a `⟨w<n>⟩` suffix — and
 selects, jumps to, and messages the chosen pane. `cc-msg send` refuses an
 ambiguous session and lists the panes, so you target the exact one by its
 pane id (`cc-msg send %395 "…"`).
+
+In the live monitor, `Enter` opens a read-only popup of the selected Claude's
+pane — its real session, live, in a `tmux display-popup`; `q`/`Esc` closes it —
+and `g` switches your client to that pane.
 
 ## Adding a tool
 
