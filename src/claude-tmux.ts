@@ -200,7 +200,7 @@ export function previewPopupArgs(o: PreviewOpts): string[] {
   const q = (s: string) => `'${s.replace(/'/g, "'\\''")}'`; // POSIX single-quote
   const inner = [
     `tmux new-session -d -s ${q(tmp)} -t ${q(o.session)}`,
-    `tmux set-option -t ${q(tmp)} key-table ccpreview`,
+    `tmux set-option -t ${q(tmp)} key-table ${WATCH_TABLE}`,
     `tmux select-window -t ${q(`${tmp}:${o.windowIndex}`)}`,
     `tmux attach -r -t ${q(tmp)}`,
     `tmux kill-session -t ${q(tmp)} 2>/dev/null`,
@@ -208,6 +208,8 @@ export function previewPopupArgs(o: PreviewOpts): string[] {
   return ["display-popup", "-w", "90%", "-h", "90%", "-T", `${o.label} · ${o.state}`, "-E", inner];
 }
 
+/** The read-only watch key-table the preview popup starts in. */
+const WATCH_TABLE = "ccpreview";
 /** The forwarding key-table the preview popup switches into for transcript mode. */
 const TRANSCRIPT_TABLE = "ccpreview-t";
 /** tmux command separator inside ONE binding (literal backslash-semicolon). A bare
@@ -223,9 +225,11 @@ const TRANSCRIPT_NAMED_KEYS = [
 
 /**
  * Every key forwarded to the watched pane in transcript mode. Printable ASCII
- * (minus the two tmux command-meta chars ";" and "\" that can't be cleanly sent
- * from a binding), the named navigation keys, and Ctrl combos C-a..C-z except the
- * aliases of already-named keys (C-h=BSpace, C-i=Tab, C-m=Enter). Pure.
+ * from `!` (0x21) — space is covered by the `Space` named key to avoid
+ * whitespace-in-argv issues — minus the two tmux command-meta chars ";" and "\"
+ * that can't be cleanly sent from a binding, the named navigation keys, and Ctrl
+ * combos C-a..C-z except the aliases of already-named keys (C-h=BSpace,
+ * C-i=Tab, C-m=Enter). Pure.
  */
 export function transcriptForwardKeys(): string[] {
   const printable: string[] = [];
@@ -255,16 +259,16 @@ export function transcriptKeytableBindings(): string[][] {
     (k) => ["bind-key", "-T", TRANSCRIPT_TABLE, k, "send-keys", k],
   );
   return [
-    ["bind-key", "-T", "ccpreview", "o", "send-keys", "C-o", SEQ, "set-option", "key-table", TRANSCRIPT_TABLE],
-    ["bind-key", "-T", TRANSCRIPT_TABLE, "Escape", "send-keys", "C-o", SEQ, "set-option", "key-table", "ccpreview"],
+    ["bind-key", "-T", WATCH_TABLE, "o", "send-keys", "C-o", SEQ, "set-option", "key-table", TRANSCRIPT_TABLE],
+    ["bind-key", "-T", TRANSCRIPT_TABLE, "Escape", "send-keys", "C-o", SEQ, "set-option", "key-table", WATCH_TABLE],
     ...forward,
   ];
 }
 
 /** Idempotently bind q/Escape → detach-client in the ccpreview key table. */
 export async function ensurePreviewKeytable(): Promise<void> {
-  await tmux(["bind-key", "-T", "ccpreview", "q", "detach-client"]);
-  await tmux(["bind-key", "-T", "ccpreview", "Escape", "detach-client"]);
+  await tmux(["bind-key", "-T", WATCH_TABLE, "q", "detach-client"]);
+  await tmux(["bind-key", "-T", WATCH_TABLE, "Escape", "detach-client"]);
 }
 
 /** Open the live read-only preview popup for a pane. Blocks until it closes. */
