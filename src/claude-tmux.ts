@@ -155,6 +155,19 @@ export function classifyState(prev: string, cur: string): { state: "busy" | "wai
 }
 
 /**
+ * Human elapsed time from milliseconds: "14s", "6m 41s", "2h 3m". Seconds are
+ * dropped once past an hour (idle time at that scale doesn't need them). Pure.
+ */
+export function formatElapsed(ms: number): string {
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${s % 60}s`;
+  const h = Math.floor(m / 60);
+  return `${h}h ${m % 60}m`;
+}
+
+/**
  * Is the captured screen a blocking prompt awaiting a user choice (a permission
  * request, plan approval, tool confirmation, or AskUserQuestion menu)? Layered:
  * the structural numbered-menu cursor ("❯ 1. Yes") is primary; a couple of known

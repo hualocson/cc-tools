@@ -2,7 +2,7 @@
 // Creates throwaway tmux sessions (named cctest-*) and tears them down after.
 
 import { afterAll, expect, test } from "bun:test";
-import { capturePane, ccPaste, classifyState, isClaudeCmd, isWaitingPrompt, paneIsIdle, resolveTarget, tmux, claudePanes, selfPane, ambiguousSessionError, previewPopupArgs, type Pane } from "../src/claude-tmux.ts";
+import { capturePane, ccPaste, classifyState, formatElapsed, isClaudeCmd, isWaitingPrompt, paneIsIdle, resolveTarget, tmux, claudePanes, selfPane, ambiguousSessionError, previewPopupArgs, type Pane } from "../src/claude-tmux.ts";
 import { buildRows, formatRow, stateText, type Row } from "../bin/cc-status.ts";
 
 const S = `cctest-${process.pid}`;
@@ -258,5 +258,16 @@ test("a grouped session's select-window does not move the original (invariant #2
   await tmux(["select-window", "-t", `${grp}:${other}`]); // move the GROUP member, not orig
   const after = (await tmux(["display-message", "-p", "-t", orig, "#{window_index}"])).stdout.trim();
   expect(after).toBe(before); // original is unmoved — the core safety claim
+});
+
+test("formatElapsed buckets: seconds, minutes+seconds, hours+minutes", () => {
+  expect(formatElapsed(0)).toBe("0s");
+  expect(formatElapsed(14_000)).toBe("14s");
+  expect(formatElapsed(59_000)).toBe("59s");
+  expect(formatElapsed(60_000)).toBe("1m 0s");
+  expect(formatElapsed(401_000)).toBe("6m 41s");
+  expect(formatElapsed(3_599_000)).toBe("59m 59s");
+  expect(formatElapsed(3_600_000)).toBe("1h 0m");
+  expect(formatElapsed(7_380_000)).toBe("2h 3m");
 });
 
