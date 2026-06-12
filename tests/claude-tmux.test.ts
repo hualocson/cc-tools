@@ -236,7 +236,7 @@ test("buildRows: a previously-seen menu pane is waiting", () => {
 
 test("formatRow: a waiting row shows the ◆ marker in bold yellow", () => {
   const row: Row = {
-    session: "s", paneId: "%1", windowIndex: "1", state: "waiting", timer: null,
+    session: "s", paneId: "%1", windowIndex: "1", state: "waiting", timer: null, fresh: false,
     ver: "2.1.170", title: "t", isSelf: false, label: "s",
   };
   const out = formatRow(row, false, 80);
@@ -305,7 +305,7 @@ test("newestJsonlMtime returns newest .jsonl mtime, ignores non-jsonl, null when
 
 function row(paneId: string, state: Row["state"]): Row {
   return {
-    session: "s", paneId, windowIndex: "0", state, timer: null,
+    session: "s", paneId, windowIndex: "0", state, timer: null, fresh: false,
     ver: "2.1.170", title: "", isSelf: false, label: "s",
   };
 }
@@ -395,4 +395,32 @@ test("trackIdle: idle→busy→idle starts a fresh count on the return", () => {
   expect(idleSince.has("%1")).toBe(false); // went busy → cleared
   trackIdle([row("%1", "idle")], paneCwd, prevState, idleSince, 3_000, () => 100);
   expect(idleSince.get("%1")).toBe(3_000); // witnessed return → fresh now, not 100
+});
+
+test("formatRow: a fresh idle row colors only the STATE column green", () => {
+  const r: Row = { ...row("%1", "idle"), fresh: true, timer: null };
+  const out = formatRow(r, false, 80);
+  expect(out).toContain("○ idle");
+  expect(out).toContain("\x1b[32m"); // green
+  expect(out).toContain("\x1b[0m"); // reset
+  expect(out).not.toContain("\x1b[1;36m"); // not selected
+});
+
+test("formatRow: an unknown idle row (not fresh) has no color", () => {
+  const r: Row = { ...row("%1", "idle"), fresh: false, timer: null };
+  expect(formatRow(r, false, 80)).not.toContain("\x1b["); // plain line, no escapes
+});
+
+test("formatRow: a measured idle row (timer set) has no color", () => {
+  const r: Row = { ...row("%1", "idle"), fresh: false, timer: "2m" };
+  const out = formatRow(r, false, 80);
+  expect(out).toContain("○ idle 2m");
+  expect(out).not.toContain("\x1b[");
+});
+
+test("formatRow: a selected fresh idle row is whole-row cyan, no green", () => {
+  const r: Row = { ...row("%1", "idle"), fresh: true, timer: null };
+  const out = formatRow(r, true, 80);
+  expect(out).toContain("\x1b[1;36m"); // bold cyan whole row
+  expect(out).not.toContain("\x1b[32m"); // green never applied when selected
 });

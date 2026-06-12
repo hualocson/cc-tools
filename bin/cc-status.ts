@@ -29,6 +29,7 @@ export interface Row {
   windowIndex: string;
   state: "busy" | "waiting" | "idle" | "unknown";
   timer: string | null;
+  fresh: boolean; // idle, known start, still under the timer threshold — "just finished"
   ver: string;
   title: string;
   isSelf: boolean;
@@ -119,7 +120,8 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   const line = truncate(`${name} ${fit(state, STATE_W)} ${fit(r.ver, VER_W)} ${r.title}${you}`, cols);
   if (selected) return `\x1b[1;36m${line}\x1b[0m`;
   if (r.state === "waiting") return `\x1b[1;33m${line}\x1b[0m`; // bold yellow — needs you
-  return line; // idle and the `· …` placeholder render in the normal row color
+  if (r.state === "idle" && r.fresh) return colorStateColumn(line, FRESH_COLOR); // just finished
+  return line; // measured idle, unknown idle, and the `· …` placeholder render normal
 }
 
 export type DisplayLine =
@@ -221,6 +223,7 @@ export function buildRows(
         windowIndex: p.windowIndex,
         state,
         timer,
+        fresh: false,
         ver: p.cmd,
         title: p.title,
         isSelf: p.paneId === selfPaneId,
