@@ -237,3 +237,15 @@ test("transcriptKeytableBindings wires enter/exit toggles and a send-keys per fo
   // Escape is never bound to forward itself
   expect(binds).not.toContainEqual(["bind-key", "-T", "ccpreview-t", "Escape", "send-keys", "Escape"]);
 });
+
+test("ensurePreviewKeytable registers the transcript table and the o enter-toggle", async () => {
+  await ensurePreviewKeytable();
+  const watch = (await tmux(["list-keys", "-T", "ccpreview"])).stdout;
+  const trans = (await tmux(["list-keys", "-T", "ccpreview-t"])).stdout;
+  // watch table still detaches on q, and now opens transcript on o
+  expect(watch).toContain("detach-client");
+  expect(watch).toMatch(/\bo\b.*send-keys C-o.*set-option key-table ccpreview-t/);
+  // transcript table forwards j and exits on Escape
+  expect(trans).toContain("send-keys j");
+  expect(trans).toMatch(/Escape\s+send-keys C-o.*set-option key-table ccpreview/);
+});
