@@ -203,7 +203,7 @@ export async function newestTranscriptMtime(cwd: string): Promise<number | null>
  * dropped once past an hour (idle time at that scale doesn't need them). Pure.
  */
 export function formatElapsed(ms: number): string {
-  const s = Math.floor(ms / 1000);
+  const s = Math.floor(Math.max(0, ms) / 1000);
   if (s < 60) return `${s}s`;
   const m = Math.floor(s / 60);
   if (m < 60) return `${m}m ${s % 60}s`;

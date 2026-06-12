@@ -6,7 +6,7 @@ import { capturePane, ccPaste, classifyState, formatElapsed, isClaudeCmd, isWait
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
-import { buildRows, formatRow, stateText, trackIdle, type Row } from "../bin/cc-status.ts";
+import { buildRows, formatRow, idleTimerText, stateText, trackIdle, type Row } from "../bin/cc-status.ts";
 
 const S = `cctest-${process.pid}`;
 const created = new Set<string>();
@@ -364,4 +364,23 @@ test("trackIdle: panes that vanished are forgotten", () => {
 test("stateText renders idle timer like busy, hidden when null", () => {
   expect(stateText("idle", null)).toBe("○ idle");
   expect(stateText("idle", "6m 41s")).toBe("○ idle 6m 41s");
+});
+
+test("idleTimerText hides under the 10s threshold, shows at/above it", () => {
+  expect(idleTimerText(0, 9_999)).toBe(null);   // < 10s → no number
+  expect(idleTimerText(0, 10_000)).toBe("10s"); // inclusive boundary
+  expect(idleTimerText(0, 90_000)).toBe("1m 30s");
+  expect(idleTimerText(100, 50)).toBe(null);    // future start (clock skew) → no number
+});
+
+test("trackIdle: idle→busy→idle starts a fresh count on the return", () => {
+  const prevState = new Map<string, Row["state"]>();
+  const idleSince = new Map<string, number>();
+  const paneCwd = new Map([["%1", "/a"]]);
+  trackIdle([row("%1", "idle")], paneCwd, prevState, idleSince, 1_000, () => 100);
+  expect(idleSince.get("%1")).toBe(100); // already-idle → mtime seed
+  trackIdle([row("%1", "busy")], paneCwd, prevState, idleSince, 2_000, () => 100);
+  expect(idleSince.has("%1")).toBe(false); // went busy → cleared
+  trackIdle([row("%1", "idle")], paneCwd, prevState, idleSince, 3_000, () => 100);
+  expect(idleSince.get("%1")).toBe(3_000); // witnessed return → fresh now, not 100
 });

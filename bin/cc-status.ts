@@ -255,6 +255,16 @@ export function trackIdle(
   for (const id of [...idleSince.keys()]) if (!live.has(id)) idleSince.delete(id);
 }
 
+/**
+ * The idle elapsed string for a row given its start time, or null while it has
+ * been idle less than the threshold (keeps the freshly-idle "just finished" case
+ * clean) or when `since` is in the future (clock skew). Pure.
+ */
+export function idleTimerText(since: number, now: number): string | null {
+  const ms = now - since;
+  return ms >= IDLE_TIMER_THRESHOLD_MS ? formatElapsed(ms) : null;
+}
+
 // ───────────────────────── interactive loop (untested) ─────────────────────────
 
 type Mode = "list" | "compose" | "confirm";
@@ -392,9 +402,7 @@ async function refresh(): Promise<void> {
   for (const r of state.rows) {
     if (r.state === "idle") {
       const since = state.idleSince.get(r.paneId);
-      if (since !== undefined && now - since >= IDLE_TIMER_THRESHOLD_MS) {
-        r.timer = formatElapsed(now - since);
-      }
+      if (since !== undefined) r.timer = idleTimerText(since, now);
     }
   }
 
