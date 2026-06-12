@@ -208,6 +208,17 @@ export function previewPopupArgs(o: PreviewOpts): string[] {
   return ["display-popup", "-w", "90%", "-h", "90%", "-T", `${o.label} · ${o.state}`, "-E", inner];
 }
 
+/** Idempotently bind q/Escape → detach-client in the ccpreview key table. */
+export async function ensurePreviewKeytable(): Promise<void> {
+  await tmux(["bind-key", "-T", "ccpreview", "q", "detach-client"]);
+  await tmux(["bind-key", "-T", "ccpreview", "Escape", "detach-client"]);
+}
+
+/** Open the live read-only preview popup for a pane. Blocks until it closes. */
+export async function livePreview(opts: PreviewOpts): Promise<void> {
+  await tmux(previewPopupArgs(opts));
+}
+
 /**
  * Deliver <msg> to a resolved tmux <dest>. submit (default true) presses Enter;
  * false leaves the text in the input box unsent. Multi-line safe: load-buffer /

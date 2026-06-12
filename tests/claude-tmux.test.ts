@@ -2,7 +2,7 @@
 // Creates throwaway tmux sessions (named cctest-*) and tears them down after.
 
 import { afterAll, expect, test } from "bun:test";
-import { capturePane, ccPaste, classifyState, isClaudeCmd, paneIsIdle, resolveTarget, tmux, claudePanes, selfPane, ambiguousSessionError, previewPopupArgs, type Pane } from "../src/claude-tmux.ts";
+import { capturePane, ccPaste, classifyState, isClaudeCmd, paneIsIdle, resolveTarget, tmux, claudePanes, selfPane, ambiguousSessionError, previewPopupArgs, ensurePreviewKeytable, type Pane } from "../src/claude-tmux.ts";
 
 const S = `cctest-${process.pid}`;
 const created = new Set<string>();
@@ -169,4 +169,30 @@ test("previewPopupArgs single-quotes a session name with a quote", () => {
     pid: 7,
   });
   expect(args.join(" ")).toContain("'wei'\\''rd'");
+});
+
+test("ensurePreviewKeytable binds q and Escape to detach in the ccpreview table", async () => {
+  await ensurePreviewKeytable();
+  const { stdout } = await tmux(["list-keys", "-T", "ccpreview"]);
+  expect(stdout).toContain("detach-client");
+  expect(stdout).toMatch(/\bq\b/);
+});
+
+test("a grouped session's select-window does not move the original (invariant #2)", async () => {
+  const orig = `${S}-grp`;
+  await tmux(["new-session", "-d", "-s", orig, "sh"]);
+  await tmux(["new-window", "-t", orig, "sh"]); // orig now sits on its 2nd window
+  created.add(orig);
+  const grp = `${orig}-view`;
+  await tmux(["new-session", "-d", "-s", grp, "-t", orig]); // grouped: shares windows
+  created.add(grp);
+
+  const windows = (await tmux(["list-windows", "-t", orig, "-F", "#{window_index}"])).stdout
+    .trim()
+    .split("\n");
+  const before = (await tmux(["display-message", "-p", "-t", orig, "#{window_index}"])).stdout.trim();
+  const other = windows.find((w) => w !== before)!;
+  await tmux(["select-window", "-t", `${grp}:${other}`]); // move the GROUP member, not orig
+  const after = (await tmux(["display-message", "-p", "-t", orig, "#{window_index}"])).stdout.trim();
+  expect(after).toBe(before); // original is unmoved — the core safety claim
 });
