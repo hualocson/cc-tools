@@ -131,7 +131,8 @@ export function stateText(s: Row["state"], timer: string | null, fresh = false):
  */
 export function formatHeader(h: { session: string; count: number; busy: number; waiting: number }, cols: number): string {
   const tally = `${h.count} · ${h.busy} busy${h.waiting ? `, ${h.waiting} waiting` : ""}`;
-  return `\x1b[1m  ${truncate(`${h.session}  (${tally})`, cols - 2)}\x1b[0m`;
+  const name = fitSessionLabel(h.session, SESS_W).trimEnd();
+  return `\x1b[1m  ${truncate(`${name}  (${tally})`, cols - 2)}\x1b[0m`;
 }
 
 /**

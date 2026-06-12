@@ -272,3 +272,10 @@ test("formatRow: a flat convention label shows the gapped key and stripped branc
   expect(line).not.toContain("dev-chore");
   expect(line).not.toContain("--");
 });
+
+test("formatHeader: the session name is key-protected and branch-stripped", () => {
+  const line = formatHeader({ session: "bp#712--dev-chore-enhance-spec-721", count: 2, busy: 1, waiting: 0 }, 80);
+  expect(line).toContain("bp#712  enhance-spec-721");
+  expect(line).toContain("(2 · 1 busy)"); // tally still appended
+  expect(line).not.toContain("dev-chore");
+});
