@@ -292,7 +292,8 @@ export function buildRows(
 
 /**
  * Update the cross-tick idle clock in place. For each idle pane with no recorded
- * start: a witnessed transition (prev was busy/waiting) starts at `now`; an
+ * start: a witnessed transition (prev was busy/waiting) starts at `now` and is recorded
+ * in `idleWitnessed` (only these earn the green "just finished"); an
  * already-idle pane (never seen working) seeds from `mtimeOf(cwd)` ONLY when its
  * cwd holds exactly one live Claude (else newest-mtime can't disambiguate, so we
  * wait for a witnessed transition). Leaving idle clears the entry; vanished panes
@@ -303,6 +304,7 @@ export function trackIdle(
   paneCwd: Map<string, string>,
   prevState: Map<string, Row["state"]>,
   idleSince: Map<string, number>,
+  idleWitnessed: Set<string>,
   now: number,
   mtimeOf: (cwd: string) => number | null,
 ): void {
@@ -318,19 +320,22 @@ export function trackIdle(
         const cwd = paneCwd.get(r.paneId) ?? "";
         if (prev === "busy" || prev === "waiting") {
           idleSince.set(r.paneId, now); // witnessed transition — exact
+          idleWitnessed.add(r.paneId); // we saw it finish → earns the green "just finished"
         } else if ((cwdCount.get(cwd) ?? 0) === 1) {
           const m = mtimeOf(cwd); // already idle, unique cwd → seed from transcript
-          if (m !== null) idleSince.set(r.paneId, m);
+          if (m !== null) idleSince.set(r.paneId, m); // seeded, NOT witnessed
         }
         // shared-cwd already-idle: leave unseeded until a witnessed transition
       }
     } else {
       idleSince.delete(r.paneId);
+      idleWitnessed.delete(r.paneId);
     }
     prevState.set(r.paneId, r.state);
   }
   for (const id of [...prevState.keys()]) if (!live.has(id)) prevState.delete(id);
   for (const id of [...idleSince.keys()]) if (!live.has(id)) idleSince.delete(id);
+  for (const id of [...idleWitnessed]) if (!live.has(id)) idleWitnessed.delete(id);
 }
 
 /**
