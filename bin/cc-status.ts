@@ -94,8 +94,7 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   const line = truncate(`${name} ${fit(state, STATE_W)} ${fit(r.ver, VER_W)} ${r.title}${you}`, cols);
   if (selected) return `\x1b[1;36m${line}\x1b[0m`;
   if (r.state === "waiting") return `\x1b[1;33m${line}\x1b[0m`; // bold yellow — needs you
-  if (r.state === "unknown") return `\x1b[2m${line}\x1b[0m`; // dim — first-frame placeholder
-  return line;
+  return line; // idle and the `· …` placeholder render in the normal row color
 }
 
 export type DisplayLine =
