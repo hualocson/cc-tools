@@ -2,7 +2,7 @@
 // Creates throwaway tmux sessions (named cctest-*) and tears them down after.
 
 import { afterAll, expect, test } from "bun:test";
-import { capturePane, ccPaste, classifyState, isClaudeCmd, paneIsIdle, resolveTarget, tmux, claudePanes, selfPane, ambiguousSessionError, previewPopupArgs, ensurePreviewKeytable, transcriptForwardKeys, transcriptKeytableBindings, type Pane } from "../src/claude-tmux.ts";
+import { capturePane, ccPaste, classifyState, isClaudeCmd, paneIsIdle, resolveTarget, tmux, claudePanes, selfPane, ambiguousSessionError, previewPopupArgs, type Pane } from "../src/claude-tmux.ts";
 
 const S = `cctest-${process.pid}`;
 const created = new Set<string>();
@@ -153,10 +153,9 @@ test("previewPopupArgs builds a writable exact-pane popup argv", () => {
   expect(args).toContain("-E");
   expect(args).toContain("bp#710 ⟨w2⟩ · ● busy 53s"); // -T title element
   expect(joined).toContain("new-session -d -s 'ccprev-50321-395' -t 'bp#710'");
-  expect(joined).toContain("set-option -t 'ccprev-50321-395' key-table ccpreview");
   expect(joined).toContain("select-window -t 'ccprev-50321-395:2'");
   expect(joined).toContain("attach -t 'ccprev-50321-395'");
-  expect(joined).not.toContain("attach -r"); // writable: send-keys can't fire from a read-only client
+  expect(joined).not.toContain("attach -r"); // writable: a fully interactive native pane
   expect(joined).toContain("kill-session -t 'ccprev-50321-395'");
 });
 
@@ -170,13 +169,6 @@ test("previewPopupArgs single-quotes a session name with a quote", () => {
     pid: 7,
   });
   expect(args.join(" ")).toContain("'wei'\\''rd'");
-});
-
-test("ensurePreviewKeytable binds q and Escape to detach in the ccpreview table", async () => {
-  await ensurePreviewKeytable();
-  const { stdout } = await tmux(["list-keys", "-T", "ccpreview"]);
-  expect(stdout).toContain("detach-client");
-  expect(stdout).toMatch(/\bq\b/);
 });
 
 test("a grouped session's select-window does not move the original (invariant #2)", async () => {
@@ -198,61 +190,3 @@ test("a grouped session's select-window does not move the original (invariant #2
   expect(after).toBe(before); // original is unmoved — the core safety claim
 });
 
-test("transcriptForwardKeys covers nav/search keys and excludes tmux-meta", () => {
-  const keys = transcriptForwardKeys();
-  // navigation + search keys Claude's transcript uses; Escape forwards so it can
-  // cancel Claude's transcript search
-  for (const k of ["j", "k", "g", "G", "/", "o", "Escape", "Space", "Up", "Down", "PageUp", "PageDown", "Home", "End"]) {
-    expect(keys).toContain(k);
-  }
-  // tmux command-meta chars are excluded (can't be cleanly forwarded)
-  expect(keys).not.toContain(";");
-  expect(keys).not.toContain("\\");
-  // q is the reserved exit key, never forwarded as a plain send
-  expect(keys).not.toContain("q");
-  // Ctrl combos: included except aliases of named keys
-  expect(keys).toContain("C-u");
-  expect(keys).toContain("C-o");
-  expect(keys).not.toContain("C-h"); // = BSpace
-  expect(keys).not.toContain("C-i"); // = Tab
-  expect(keys).not.toContain("C-m"); // = Enter
-});
-
-test("transcriptKeytableBindings wires enter/exit toggles and a send-keys per forwarded key", () => {
-  const binds = transcriptKeytableBindings();
-  const SEQ = String.fromCharCode(92) + ";"; // literal backslash-semicolon
-
-  // enter binding lives in the watch table and switches to ccpreview-t
-  expect(binds).toContainEqual([
-    "bind-key", "-T", "ccpreview", "o",
-    "send-keys", "C-o", SEQ, "set-option", "key-table", "ccpreview-t",
-  ]);
-  // q exit: forward q (Claude's native transcript exit) then back to watch
-  expect(binds).toContainEqual([
-    "bind-key", "-T", "ccpreview-t", "q",
-    "send-keys", "q", SEQ, "set-option", "key-table", "ccpreview",
-  ]);
-  // Escape forwards plainly (so it reaches Claude's search to cancel it)
-  expect(binds).toContainEqual(["bind-key", "-T", "ccpreview-t", "Escape", "send-keys", "Escape"]);
-  // every forwarded key has a send-keys binding in ccpreview-t
-  for (const k of transcriptForwardKeys()) {
-    expect(binds).toContainEqual(["bind-key", "-T", "ccpreview-t", k, "send-keys", k]);
-  }
-  // q is the exit, never bound to plainly forward itself
-  expect(binds).not.toContainEqual(["bind-key", "-T", "ccpreview-t", "q", "send-keys", "q"]);
-});
-
-test("ensurePreviewKeytable registers the transcript table and the o enter-toggle", async () => {
-  await ensurePreviewKeytable();
-  const watch = (await tmux(["list-keys", "-T", "ccpreview"])).stdout;
-  const trans = (await tmux(["list-keys", "-T", "ccpreview-t"])).stdout;
-  // watch table still detaches on q, and now opens transcript on o
-  expect(watch).toContain("detach-client");
-  expect(watch).toMatch(/ o\s+send-keys C-o.*set-option key-table ccpreview-t/);
-  // Any routes every other key to a no-op, so the writable attach leaks nothing
-  expect(watch).toMatch(/Any\s+refresh-client/);
-  // transcript table forwards j and Escape, and exits on q
-  expect(trans).toMatch(/\bj\b\s+send-keys j/);
-  expect(trans).toMatch(/Escape\s+send-keys Escape/);
-  expect(trans).toMatch(/\bq\s+send-keys q.*set-option key-table ccpreview/);
-});

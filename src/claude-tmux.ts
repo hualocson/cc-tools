@@ -187,27 +187,20 @@ export interface PreviewOpts {
   pid: number;
 }
 
-/** The watch key-table the preview popup starts in (neutralizes stray input). */
-const WATCH_TABLE = "ccpreview";
-/** The forwarding key-table the preview popup switches into for transcript mode. */
-const TRANSCRIPT_TABLE = "ccpreview-t";
-
 /**
- * Build the `tmux display-popup` argv (for tmux(...)) that shows the EXACT
- * selected pane live. The inner shell script creates a throwaway grouped session
- * (shares windows, independent active-window so the real client is undisturbed),
- * pins it to the pane's window, attaches, and kills it on detach. The attach is
- * NOT read-only: transcript mode forwards keys via `send-keys`, which tmux blocks
- * from a read-only client. Watch-mode safety instead comes from the `ccpreview`
- * key-table, which binds only q/Esc/o and routes every other key to a no-op via
- * `Any` (so no stray keystroke reaches the watched pane). Pure — unit-testable.
+ * Build the `tmux display-popup` argv (for tmux(...)) that opens the EXACT
+ * selected pane in the popup as a fully interactive, native pane. The inner shell
+ * script creates a throwaway grouped session (shares windows, with an independent
+ * active-window pointer so the real client's focus is undisturbed), pins it to the
+ * pane's window, attaches it WRITABLE — so you drive Claude natively (scroll,
+ * Ctrl+O transcript, type, send) — and kills it on detach. Detach (the tmux prefix
+ * then `d`) closes the popup and returns to cc-status. Pure — unit-testable.
  */
 export function previewPopupArgs(o: PreviewOpts): string[] {
   const tmp = `ccprev-${o.pid}-${o.paneId.replace("%", "")}`;
   const q = (s: string) => `'${s.replace(/'/g, "'\\''")}'`; // POSIX single-quote
   const inner = [
     `tmux new-session -d -s ${q(tmp)} -t ${q(o.session)}`,
-    `tmux set-option -t ${q(tmp)} key-table ${WATCH_TABLE}`,
     `tmux select-window -t ${q(`${tmp}:${o.windowIndex}`)}`,
     `tmux attach -t ${q(tmp)}`,
     `tmux kill-session -t ${q(tmp)} 2>/dev/null`,
@@ -215,82 +208,7 @@ export function previewPopupArgs(o: PreviewOpts): string[] {
   return ["display-popup", "-w", "90%", "-h", "90%", "-T", `${o.label} · ${o.state}`, "-E", inner];
 }
 
-/** tmux command separator inside ONE binding (literal backslash-semicolon). A bare
- * ";" argv element would split into a separate top-level command instead. */
-const SEQ = "\\;";
-
-/** Named (non-printable) keys forwarded verbatim in transcript mode. Escape is
- * forwarded so it reaches Claude's transcript search to cancel it; the popup's own
- * exit is `q` (see transcriptKeytableBindings), not Escape. */
-const TRANSCRIPT_NAMED_KEYS = [
-  "Escape", "Space", "Enter", "Tab", "BSpace",
-  "Up", "Down", "Left", "Right",
-  "PageUp", "PageDown", "Home", "End",
-];
-
-/**
- * Every key forwarded to the watched pane in transcript mode. Printable ASCII
- * from `!` (0x21) — space is covered by the `Space` named key to avoid
- * whitespace-in-argv issues — minus the two tmux command-meta chars ";" and "\"
- * that can't be cleanly sent from a binding, and minus "q" (reserved: it is
- * Claude's own transcript-exit key, so it doubles as our mode-exit — see
- * transcriptKeytableBindings). Plus the named navigation keys and Ctrl combos
- * C-a..C-z except the aliases of already-named keys (C-h=BSpace, C-i=Tab,
- * C-m=Enter). Pure.
- */
-export function transcriptForwardKeys(): string[] {
-  const printable: string[] = [];
-  for (let c = 0x21; c <= 0x7e; c++) {
-    const ch = String.fromCharCode(c);
-    if (ch === ";" || ch === "\\" || ch === "q") continue;
-    printable.push(ch);
-  }
-  const ctrlSkip = new Set(["h", "i", "m"]);
-  const ctrl: string[] = [];
-  for (let c = 0x61; c <= 0x7a; c++) {
-    const ch = String.fromCharCode(c);
-    if (!ctrlSkip.has(ch)) ctrl.push(`C-${ch}`);
-  }
-  return [...printable, ...TRANSCRIPT_NAMED_KEYS, ...ctrl];
-}
-
-/**
- * The `tmux(...)` argv arrays that build transcript mode: the `o` enter-toggle in
- * the watch table, the `q` exit in the transcript table, and a send-keys binding
- * per forwarded key (Escape among them, so it reaches Claude's search). `q` is the
- * single popup exit: it forwards `q` (Claude's own transcript-exit key) AND flips
- * the session `key-table` back to watch in one keystroke, so the popup never keeps
- * forwarding into Claude's normal prompt after the transcript closes. Every other
- * key — Esc, `/`, j/k, letters — passes straight through to Claude's transcript.
- * `set-option key-table` makes the mode persist. Pure — unit-testable.
- */
-export function transcriptKeytableBindings(): string[][] {
-  const forward = transcriptForwardKeys().map(
-    (k) => ["bind-key", "-T", TRANSCRIPT_TABLE, k, "send-keys", k],
-  );
-  return [
-    ["bind-key", "-T", WATCH_TABLE, "o", "send-keys", "C-o", SEQ, "set-option", "key-table", TRANSCRIPT_TABLE],
-    ["bind-key", "-T", TRANSCRIPT_TABLE, "q", "send-keys", "q", SEQ, "set-option", "key-table", WATCH_TABLE],
-    ...forward,
-  ];
-}
-
-/**
- * Idempotently set up the preview key-tables. Watch table (ccpreview): q/Escape
- * detach (close popup), o opens transcript mode, and `Any` routes every other key
- * to a harmless refresh-client — so on the (writable) preview attach no stray
- * keystroke can reach the watched pane. Transcript table (ccpreview-t): forwards
- * keys to the pane, Escape returns to watch. bind-key overwrites, so re-running is
- * safe.
- */
-export async function ensurePreviewKeytable(): Promise<void> {
-  await tmux(["bind-key", "-T", WATCH_TABLE, "q", "detach-client"]);
-  await tmux(["bind-key", "-T", WATCH_TABLE, "Escape", "detach-client"]);
-  await tmux(["bind-key", "-T", WATCH_TABLE, "Any", "refresh-client"]);
-  for (const args of transcriptKeytableBindings()) await tmux(args);
-}
-
-/** Open the live preview popup for a pane. Blocks until it closes. */
+/** Open the interactive preview popup for a pane. Blocks until it closes. */
 export async function livePreview(opts: PreviewOpts): Promise<void> {
   await tmux(previewPopupArgs(opts));
 }
