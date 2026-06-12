@@ -82,8 +82,9 @@ lives in `refresh()`, never in the per-frame `classifyState`.
 - `newestTranscriptMtime(cwd): Promise<number | null>` — newest `*.jsonl` mtime
   (epoch ms) in that dir, or `null` if the dir is absent/empty. The only disk
   read introduced.
-- `formatElapsed(ms): string` — `"14s"` / `"6m 41s"` / `"12m"` / `"2h 3m"`;
-  seconds dropped past 10 minutes. Pure.
+- `formatElapsed(ms, coarseAfterMs): string` — `"14s"` / `"6m 41s"` / `"12m"` /
+  `"2h 3m"`; seconds dropped once the duration reaches `coarseAfterMs` (the caller
+  owns the threshold). Pure.
 
 ### Monitor state (`bin/cc-status.ts`)
 
@@ -155,4 +156,10 @@ tested (a misjudged target injects into a live agent).
 
 ## Tunables
 
+The idle-timer display tunables are grouped together in `bin/cc-status.ts`:
+
 - `IDLE_TIMER_THRESHOLD_MS = 10_000` — below it, no number is shown.
+- `IDLE_COARSE_AFTER_MS = 10 * 60_000` — at/past it, seconds are dropped (passed
+  to `formatElapsed`).
+- `FRESH_COLOR = "\x1b[32m"` — STATE-column color for a freshly-idle row (see the
+  fresh-color spec).

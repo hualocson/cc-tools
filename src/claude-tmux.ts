@@ -200,13 +200,16 @@ export async function newestTranscriptMtime(cwd: string): Promise<number | null>
 
 /**
  * Human elapsed time from milliseconds: "14s", "6m 41s", "12m", "2h 3m". Seconds
- * are dropped once past 10 minutes (at that scale they're just churn). Pure.
+ * are dropped once the duration reaches `coarseAfterMs` (at that scale they're
+ * just churn); hours always drop seconds. The caller owns the coarse threshold.
+ * Pure.
  */
-export function formatElapsed(ms: number): string {
-  const s = Math.floor(Math.max(0, ms) / 1000);
+export function formatElapsed(ms: number, coarseAfterMs: number): string {
+  const clamped = Math.max(0, ms);
+  const s = Math.floor(clamped / 1000);
   if (s < 60) return `${s}s`;
   const m = Math.floor(s / 60);
-  if (m < 10) return `${m}m ${s % 60}s`;
+  if (clamped < coarseAfterMs) return `${m}m ${s % 60}s`;
   if (m < 60) return `${m}m`;
   const h = Math.floor(m / 60);
   return `${h}h ${m % 60}m`;

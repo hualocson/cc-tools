@@ -40,8 +40,12 @@ const SESS_W = 30;
 const STATE_W = 24;
 const VER_W = 8;
 const STATE_COL = 2 + SESS_W + 1; // codepoint index where the STATE column starts (marker + name + separator)
-const FRESH_COLOR = "\x1b[32m"; // green — a freshly-idle ("just finished") row's STATE column
-const IDLE_TIMER_THRESHOLD_MS = 10_000; // below this, an idle row shows no number
+
+// ─── idle-timer display tunables ────────────────────────────────────────────
+// Everything governing how an idle row's elapsed time is shown. All three here.
+const IDLE_TIMER_THRESHOLD_MS = 10_000; // < this: no number shown (also the "fresh" green window)
+const IDLE_COARSE_AFTER_MS = 10 * 60_000; // ≥ this: drop seconds from the elapsed (12m, not 12m 41s)
+const FRESH_COLOR = "\x1b[32m"; // green — STATE-column color for a freshly-idle ("just finished") row
 
 /** Truncate to `n` display cells, marking the cut with an ellipsis. */
 function truncate(s: string, n: number): string {
@@ -287,7 +291,7 @@ export function trackIdle(
  */
 export function idleTimerText(since: number, now: number): string | null {
   const ms = now - since;
-  return ms >= IDLE_TIMER_THRESHOLD_MS ? formatElapsed(ms) : null;
+  return ms >= IDLE_TIMER_THRESHOLD_MS ? formatElapsed(ms, IDLE_COARSE_AFTER_MS) : null;
 }
 
 // ───────────────────────── interactive loop (untested) ─────────────────────────
