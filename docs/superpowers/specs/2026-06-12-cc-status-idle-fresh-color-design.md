@@ -22,22 +22,28 @@ indistinguishable from "idle for an unknown duration".
 
 ## Behavior
 
-Introduce a transient **fresh** sub-state: idle, with a *known* start, still under
-the 10-second timer threshold. It covers both a witnessed busy/waiting→idle
-transition (seeded `now`) and a transcript-seeded pane whose mtime is < 10s old —
-both mean the session genuinely just finished.
+Introduce a transient **fresh** sub-state: idle, with a *known* start, within the
+**fresh window** (`IDLE_FRESH_WINDOW_MS`, currently 5 minutes — its own threshold,
+independent of the number-hiding one). It covers both a witnessed busy/waiting→idle
+transition (seeded `now`) and a transcript-seeded pane whose mtime is recent —
+both mean the session recently finished.
+
+> **Note:** the fresh window (5m) is longer than the number-hiding threshold
+> (10s), so a row shows green *and* a number once past 10s but still within 5m
+> (e.g. `○ idle 2m` in green). Green = "finished recently"; the number is the
+> precise age.
 
 Rendering:
 
 ```
-known ≥10s   ○ idle 2m 30s     (normal color, number shown)
-fresh <10s   ○ idle            (STATE column GREEN — "just finished")
-unknown      ○ idle            (normal color, bare — duration unknown)
+finished ≥5m   ○ idle 12m       (normal color, number shown)
+fresh 10s–5m   ○ idle 2m        (number shown AND STATE column GREEN)
+fresh <10s     ○ idle           (no number yet, STATE column GREEN)
+unknown        ○ idle           (normal color, bare — duration unknown)
 ```
 
-- The green is a ~10-second pulse: a session you just saw finish glows green for
-  up to 10s, then settles into the normal `○ idle 12s` once the timer crosses the
-  threshold.
+- The green is a ~5-minute pulse: a session that recently finished glows green
+  until it has been idle 5 minutes, then settles into the normal `○ idle` color.
 - Unseeded / unknown-duration panes never glow — bare-and-normal stays "unknown".
 - Only the `○ idle` text (the STATE column) is colored; the rest of the row keeps
   its normal color.
@@ -56,12 +62,14 @@ row it constructs (it classifies per-frame and has no cross-tick clock). The fla
 is set true only in `refresh()`, alongside the idle-timer computation:
 
 ```
-fresh = (idle) && (idleSince has an entry) && (timer === null) && (now ≥ since)
+fresh = (idle) && (idleSince has an entry) && isFresh(since, now)
+isFresh(since, now) = (now ≥ since) && (now − since < IDLE_FRESH_WINDOW_MS)
 ```
 
-i.e. a known start, still under the threshold (so `idleTimerText` returned null),
-and not in the future (clock-skew guard). Measured rows (`timer` set) and unknown
-rows (no `idleSince` entry) are never fresh.
+i.e. a known start, within the fresh window, and not in the future (clock-skew
+guard). `isFresh` is a small exported pure helper (unit-tested), independent of
+the number-hiding threshold. Rows past the window and unknown rows (no `idleSince`
+entry) are never fresh.
 
 ### `formatRow` colors only the STATE column (`bin/cc-status.ts`)
 
@@ -130,4 +138,6 @@ Pure functions only; the live loop is never tested against real Claude.
 
 ## Tunables
 
+- `IDLE_FRESH_WINDOW_MS = 5 * 60_000` — how long after going idle a row stays
+  "fresh" (green). Independent of the number-hiding threshold.
 - `FRESH_COLOR = "\x1b[32m"` — the STATE-column color for a freshly-idle row.

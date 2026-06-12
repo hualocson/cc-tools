@@ -43,7 +43,8 @@ const STATE_COL = 2 + SESS_W + 1; // codepoint index where the STATE column star
 
 // ─── idle-timer display tunables ────────────────────────────────────────────
 // Everything governing how an idle row's elapsed time is shown. All three here.
-const IDLE_TIMER_THRESHOLD_MS = 10_000; // < this: no number shown (also the "fresh" green window)
+const IDLE_TIMER_THRESHOLD_MS = 10_000; // < this: an idle row shows no number yet
+const IDLE_FRESH_WINDOW_MS = 5 * 60_000; // < this: row is "just finished" (green STATE column)
 const IDLE_COARSE_AFTER_MS = 10 * 60_000; // ≥ this: drop seconds from the elapsed (12m, not 12m 41s)
 const FRESH_COLOR = "\x1b[32m"; // green — STATE-column color for a freshly-idle ("just finished") row
 
@@ -294,6 +295,16 @@ export function idleTimerText(since: number, now: number): string | null {
   return ms >= IDLE_TIMER_THRESHOLD_MS ? formatElapsed(ms, IDLE_COARSE_AFTER_MS) : null;
 }
 
+/**
+ * Is an idle row still "just finished" — a known start, idle less than
+ * IDLE_FRESH_WINDOW_MS, and not in the future (clock skew)? Drives the green
+ * STATE column. Independent of the number-hiding threshold. Pure.
+ */
+export function isFresh(since: number, now: number): boolean {
+  const ms = now - since;
+  return ms >= 0 && ms < IDLE_FRESH_WINDOW_MS;
+}
+
 // ───────────────────────── interactive loop (untested) ─────────────────────────
 
 type Mode = "list" | "compose" | "confirm";
@@ -433,8 +444,7 @@ async function refresh(): Promise<void> {
       const since = state.idleSince.get(r.paneId);
       if (since !== undefined) {
         r.timer = idleTimerText(since, now);
-        // fresh = known start, still under the threshold (timer hidden), not in the future
-        r.fresh = r.timer === null && now >= since;
+        r.fresh = isFresh(since, now); // green "just finished" window (own threshold, ≠ timer)
       }
     }
   }

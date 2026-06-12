@@ -6,7 +6,7 @@ import { capturePane, ccPaste, classifyState, formatElapsed, isClaudeCmd, isWait
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
-import { buildRows, colorStateColumn, formatRow, idleTimerText, stateText, trackIdle, type Row } from "../bin/cc-status.ts";
+import { buildRows, colorStateColumn, formatRow, idleTimerText, isFresh, stateText, trackIdle, type Row } from "../bin/cc-status.ts";
 
 const S = `cctest-${process.pid}`;
 const created = new Set<string>();
@@ -391,6 +391,14 @@ test("idleTimerText hides under the 10s threshold, shows at/above it", () => {
   expect(idleTimerText(0, 10_000)).toBe("10s"); // inclusive boundary
   expect(idleTimerText(0, 90_000)).toBe("1m 30s");
   expect(idleTimerText(100, 50)).toBe(null);    // future start (clock skew) → no number
+});
+
+test("isFresh: true within the 5m fresh window, false at/past it or in the future", () => {
+  expect(isFresh(0, 0)).toBe(true); // just now
+  expect(isFresh(0, 9_000)).toBe(true); // 9s in — still fresh (green coexists with the hidden number)
+  expect(isFresh(0, 4 * 60_000)).toBe(true); // 4m < 5m
+  expect(isFresh(0, 5 * 60_000)).toBe(false); // 5m boundary → no longer fresh
+  expect(isFresh(100, 50)).toBe(false); // future start (clock skew) → not fresh
 });
 
 test("trackIdle: idle→busy→idle starts a fresh count on the return", () => {
