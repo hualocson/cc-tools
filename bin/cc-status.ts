@@ -86,6 +86,28 @@ export function stripBranchPrefix(branch: string): string {
 }
 
 /**
+ * Fit a session label into exactly `width` display cells for the SESSION column.
+ * Convention is `<key>--<branch>` (e.g. `bp#712--dev-chore-enhance-spec-721`).
+ * Splits on the FIRST `--`: the key is a protected anchor (never middle-cut), the
+ * `--` renders as a 2-cell gap so the key pops, and the branch is stripped of its
+ * `dev-<type>-` prefix then middle-truncated to the remaining budget. A label with
+ * no `--` falls back to plain whole-string middle-truncation (no key/gap, no
+ * prefix strip). If the key alone overflows the field it is end-truncated so the
+ * line never exceeds `width`. Always right-pads to exactly `width`. Pure; render
+ * only — the underlying label string is unchanged.
+ */
+export function fitSessionLabel(label: string, width: number): string {
+  const sep = label.indexOf("--");
+  if (sep === -1) return fit(truncateMiddle(label, width), width);
+  const key = label.slice(0, sep);
+  const branch = stripBranchPrefix(label.slice(sep + 2));
+  const gap = "  ";
+  const budget = width - [...key].length - gap.length;
+  if (budget < 1) return fit(key, width); // key (+overflow) eats the whole field
+  return (key + gap + truncateMiddle(branch, budget)).padEnd(width);
+}
+
+/**
  * The STATE-column text for a row's state. Pure. `unknown` is the first-frame
  * placeholder — only one frame seen, not enough to classify yet.
  */

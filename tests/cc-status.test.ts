@@ -228,3 +228,40 @@ test("stripBranchPrefix: leaves non-matching branches untouched", () => {
   expect(stripBranchPrefix("dev-chore")).toBe("dev-chore"); // nothing after the type
   expect(stripBranchPrefix("dev-chore-")).toBe("dev-chore-"); // empty rest
 });
+
+test("fitSessionLabel: protects the key, gaps the --, strips dev-<type>-", () => {
+  const out = fitSessionLabel("bp#712--dev-chore-enhance-spec-721", 30);
+  expect([...out].length).toBe(30); // padded to exact width
+  expect(out.startsWith("bp#712  ")).toBe(true); // key intact + 2-cell gap (no literal --)
+  expect(out).toContain("enhance-spec-721"); // stripped branch fits whole here
+  expect(out).not.toContain("dev-chore");
+  expect(out).not.toContain("--");
+});
+
+test("fitSessionLabel: middle-truncates a branch that is still too long", () => {
+  const out = fitSessionLabel("bp#712--dev-chore-enhance-the-spec-number-721", 30);
+  expect([...out].length).toBe(30);
+  expect(out.startsWith("bp#712  ")).toBe(true);
+  expect(out).toContain("…");
+  expect(out.trimEnd().endsWith("721")).toBe(true); // distinguishing tail survives
+});
+
+test("fitSessionLabel: off-convention name (no --) is whole-string middle-truncated", () => {
+  expect(fitSessionLabel("betterprompt-next", 30).trimEnd()).toBe("betterprompt-next"); // fits, untouched
+  const longOut = fitSessionLabel("betterprompt-next-taskmaster-ui-app", 30);
+  expect([...longOut].length).toBe(30);
+  expect(longOut).toContain("…");
+  expect(longOut).not.toContain("  "); // no key/gap treatment on the fallback path
+});
+
+test("fitSessionLabel: a key longer than the field is end-truncated, no overflow", () => {
+  const out = fitSessionLabel("verylongaliasname#999999--feat-x", 12);
+  expect([...out].length).toBe(12);
+  expect(out).toContain("…"); // key itself had to be cut
+});
+
+test("fitSessionLabel: splits on the first -- only", () => {
+  const out = fitSessionLabel("bp#5--dev-chore-a--b", 30);
+  expect(out.startsWith("bp#5  ")).toBe(true);
+  expect(out).toContain("a--b"); // everything after the first -- is the branch
+});
