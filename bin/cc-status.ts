@@ -427,7 +427,11 @@ async function refresh(): Promise<void> {
   for (const r of state.rows) {
     if (r.state === "idle") {
       const since = state.idleSince.get(r.paneId);
-      if (since !== undefined) r.timer = idleTimerText(since, now);
+      if (since !== undefined) {
+        r.timer = idleTimerText(since, now);
+        // fresh = known start, still under the threshold (timer hidden), not in the future
+        r.fresh = r.timer === null && now >= since;
+      }
     }
   }
 
