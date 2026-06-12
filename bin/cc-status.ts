@@ -38,6 +38,8 @@ export interface Row {
 const SESS_W = 30;
 const STATE_W = 24;
 const VER_W = 8;
+const STATE_COL = 2 + SESS_W + 1; // codepoint index where the STATE column starts (marker + name + separator)
+const FRESH_COLOR = "\x1b[32m"; // green — a freshly-idle ("just finished") row's STATE column
 const IDLE_TIMER_THRESHOLD_MS = 10_000; // below this, an idle row shows no number
 
 /** Truncate to `n` display cells, marking the cut with an ellipsis. */
@@ -77,6 +79,26 @@ export function stateText(s: Row["state"], timer: string | null): string {
 export function formatHeader(h: { session: string; count: number; busy: number; waiting: number }, cols: number): string {
   const tally = `${h.count} · ${h.busy} busy${h.waiting ? `, ${h.waiting} waiting` : ""}`;
   return `\x1b[1m  ${truncate(`${h.session}  (${tally})`, cols - 2)}\x1b[0m`;
+}
+
+/**
+ * Wrap just the STATE column of an already-built, already-truncated row line in
+ * `color` … reset, by codepoint position. The column starts at a fixed index
+ * (the name/marker widths are constant), so this is splice-safe even after
+ * truncation; if a narrow terminal truncated the column away, the line is
+ * returned unchanged. The reset lands mid-line so the color never bleeds. Pure.
+ */
+export function colorStateColumn(line: string, color: string): string {
+  const chars = [...line];
+  if (chars.length <= STATE_COL) return line;
+  const end = Math.min(STATE_COL + STATE_W, chars.length);
+  return (
+    chars.slice(0, STATE_COL).join("") +
+    color +
+    chars.slice(STATE_COL, end).join("") +
+    "\x1b[0m" +
+    chars.slice(end).join("")
+  );
 }
 
 /**

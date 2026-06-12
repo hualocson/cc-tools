@@ -6,7 +6,7 @@ import { capturePane, ccPaste, classifyState, formatElapsed, isClaudeCmd, isWait
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
-import { buildRows, formatRow, idleTimerText, stateText, trackIdle, type Row } from "../bin/cc-status.ts";
+import { buildRows, colorStateColumn, formatRow, idleTimerText, stateText, trackIdle, type Row } from "../bin/cc-status.ts";
 
 const S = `cctest-${process.pid}`;
 const created = new Set<string>();
@@ -362,6 +362,15 @@ test("trackIdle: panes that vanished are forgotten", () => {
   trackIdle([row("%1", "idle")], paneCwd, prevState, idleSince, 50_000, () => null);
   expect(prevState.has("%gone")).toBe(false);
   expect(idleSince.has("%gone")).toBe(false);
+});
+
+test("colorStateColumn wraps the STATE column span, no-ops on short lines", () => {
+  // Layout: STATE_COL = 2 (marker) + 30 (SESS_W) + 1 (separator) = 33; STATE_W = 24 → span [33, 57)
+  const line = "x".repeat(60);
+  expect(colorStateColumn(line, "\x1b[32m")).toBe(
+    "x".repeat(33) + "\x1b[32m" + "x".repeat(24) + "\x1b[0m" + "x".repeat(3),
+  );
+  expect(colorStateColumn("short", "\x1b[32m")).toBe("short"); // shorter than STATE_COL → unchanged
 });
 
 test("stateText renders idle timer like busy, hidden when null", () => {
