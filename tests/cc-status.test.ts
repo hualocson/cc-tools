@@ -124,7 +124,7 @@ test("buildRows: duplicate sessions get a ⟨w⟩ label and sort by window", () 
 
 test("formatHeader: bold session summary", () => {
   const h = formatHeader({ session: "bp#710", count: 2, busy: 1 }, 80);
-  expect(h.startsWith("\x1b[1m")).toBe(true);
+  expect(h.startsWith("\x1b[1m  ")).toBe(true); // bold + 2-space indent to align with the name column
   expect(h).toContain("bp#710  (2 · 1 busy)");
   expect(h.endsWith("\x1b[0m")).toBe(true);
 });

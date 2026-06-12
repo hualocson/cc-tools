@@ -50,9 +50,13 @@ function fit(s: string, n: number): string {
   return a.length > n ? a.slice(0, n - 1).join("") + "…" : s.padEnd(n);
 }
 
-/** A bold session-group header line, e.g. "bp#710  (2 · 1 busy)". Pure. */
+/**
+ * A bold session-group header line, e.g. "  bp#710  (2 · 1 busy)". Pure. Indented
+ * 2 spaces so the session name lines up with the flat rows' name column (which
+ * sits past the 2-char selection marker).
+ */
 export function formatHeader(h: { session: string; count: number; busy: number }, cols: number): string {
-  return `\x1b[1m${truncate(`${h.session}  (${h.count} · ${h.busy} busy)`, cols)}\x1b[0m`;
+  return `\x1b[1m  ${truncate(`${h.session}  (${h.count} · ${h.busy} busy)`, cols - 2)}\x1b[0m`;
 }
 
 /**
