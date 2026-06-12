@@ -244,8 +244,8 @@ test("ensurePreviewKeytable registers the transcript table and the o enter-toggl
   const trans = (await tmux(["list-keys", "-T", "ccpreview-t"])).stdout;
   // watch table still detaches on q, and now opens transcript on o
   expect(watch).toContain("detach-client");
-  expect(watch).toMatch(/\bo\b.*send-keys C-o.*set-option key-table ccpreview-t/);
+  expect(watch).toMatch(/ o\s+send-keys C-o.*set-option key-table ccpreview-t/);
   // transcript table forwards j and exits on Escape
-  expect(trans).toContain("send-keys j");
+  expect(trans).toMatch(/\bj\b\s+send-keys j/);
   expect(trans).toMatch(/Escape\s+send-keys C-o.*set-option key-table ccpreview/);
 });

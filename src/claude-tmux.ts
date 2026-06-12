@@ -266,9 +266,10 @@ export function transcriptKeytableBindings(): string[][] {
 }
 
 /**
- * Idempotently set up the preview key-tables. Watch table (WATCH_TABLE): q/Escape
- * detach (close popup), o opens transcript mode. Transcript table forwards keys to
- * the pane and Escape returns to watch. bind-key overwrites, so re-running is safe.
+ * Idempotently set up the preview key-tables. Watch table (ccpreview): q/Escape
+ * detach (close popup), o opens transcript mode. Transcript table (ccpreview-t):
+ * forwards keys to the pane, Escape returns to watch. bind-key overwrites, so
+ * re-running is safe.
  */
 export async function ensurePreviewKeytable(): Promise<void> {
   await tmux(["bind-key", "-T", WATCH_TABLE, "q", "detach-client"]);
