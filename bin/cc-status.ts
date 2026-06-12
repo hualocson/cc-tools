@@ -62,6 +62,21 @@ function fit(s: string, n: number): string {
 }
 
 /**
+ * Truncate to `n` display cells by cutting the MIDDLE, keeping the head and
+ * the tail with a single `…` between them. Returns `s` unchanged when it fits.
+ * The odd leftover cell biases to the tail (the more distinguishing end of a
+ * branch name). Pure; operates on display codepoints like `truncate`.
+ */
+export function truncateMiddle(s: string, n: number): string {
+  const a = [...s];
+  if (a.length <= n) return s;
+  const budget = Math.max(0, n - 1); // room for head+tail once the … is placed
+  const tail = Math.ceil(budget / 2);
+  const head = budget - tail;
+  return a.slice(0, head).join("") + "…" + a.slice(a.length - tail).join("");
+}
+
+/**
  * The STATE-column text for a row's state. Pure. `unknown` is the first-frame
  * placeholder — only one frame seen, not enough to classify yet.
  */

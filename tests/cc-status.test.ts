@@ -2,7 +2,17 @@
 // These never touch tmux or real Claude sessions — they exercise string logic.
 
 import { expect, test } from "bun:test";
-import { buildDisplay, buildRows, formatHeader, formatRow, renderFrame, type Row } from "../bin/cc-status.ts";
+import {
+  buildDisplay,
+  buildRows,
+  formatHeader,
+  formatRow,
+  renderFrame,
+  truncateMiddle,
+  stripBranchPrefix,
+  fitSessionLabel,
+  type Row,
+} from "../bin/cc-status.ts";
 import type { Pane } from "../src/claude-tmux.ts";
 
 const row = (over: Partial<Row> = {}): Row => ({
@@ -186,4 +196,24 @@ test("buildRows: a first-seen pane is the unknown placeholder", () => {
   const cur = new Map([["%1", "just a quiet prompt"]]);
   const rows = buildRows(panes, new Map(), cur, "");
   expect(rows[0].state).toBe("unknown");
+});
+
+test("truncateMiddle: returns the string whole when it fits", () => {
+  expect(truncateMiddle("short", 10)).toBe("short");
+  expect(truncateMiddle("exactfit12", 10)).toBe("exactfit12");
+});
+
+test("truncateMiddle: cuts the middle, keeping head and tail, exact width", () => {
+  const out = truncateMiddle("enhance-spec-721", 12);
+  expect([...out].length).toBe(12);
+  expect(out).toContain("…");
+  expect(out.startsWith("enha")).toBe(true); // head preserved
+  expect(out.endsWith("-721")).toBe(true); // distinguishing tail preserved
+});
+
+test("truncateMiddle: odd leftover budget biases the extra cell to the tail", () => {
+  // width 8 → 7 visible chars + "…"; tail gets ceil(7/2)=4, head gets 3
+  const out = truncateMiddle("abcdefghij", 8);
+  expect([...out].length).toBe(8);
+  expect(out).toBe("abc…ghij");
 });
