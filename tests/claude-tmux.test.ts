@@ -373,6 +373,13 @@ test("colorStateColumn wraps the STATE column span, no-ops on short lines", () =
   expect(colorStateColumn("short", "\x1b[32m")).toBe("short"); // shorter than STATE_COL → unchanged
 });
 
+test("colorStateColumn clamps the reset when the line ends mid-column", () => {
+  const line = "y".repeat(40); // column span [33, 57) but the line ends at 40
+  expect(colorStateColumn(line, "\x1b[32m")).toBe(
+    "y".repeat(33) + "\x1b[32m" + "y".repeat(7) + "\x1b[0m",
+  );
+});
+
 test("stateText renders idle timer like busy, hidden when null", () => {
   expect(stateText("idle", null)).toBe("○ idle");
   expect(stateText("idle", "6m 41s")).toBe("○ idle 6m 41s");
@@ -423,4 +430,10 @@ test("formatRow: a selected fresh idle row is whole-row cyan, no green", () => {
   const out = formatRow(r, true, 80);
   expect(out).toContain("\x1b[1;36m"); // bold cyan whole row
   expect(out).not.toContain("\x1b[32m"); // green never applied when selected
+});
+
+test("formatRow: a grouped fresh idle row colors the STATE column at the same position", () => {
+  const r: Row = { ...row("%1", "idle"), fresh: true, timer: null };
+  const out = formatRow(r, false, 80, true); // grouped child row
+  expect(out).toContain("\x1b[32m○ idle"); // green lands exactly on the STATE column in grouped layout too
 });
