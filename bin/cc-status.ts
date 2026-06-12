@@ -35,7 +35,7 @@ export interface Row {
 }
 
 const SESS_W = 30;
-const STATE_W = 11;
+const STATE_W = 24;
 const VER_W = 8;
 
 /** Truncate to `n` display cells, marking the cut with an ellipsis. */
@@ -193,7 +193,7 @@ const state = {
   flash: "", // transient footer message, cleared on the next refresh tick
   selfPane: "",
   prevScreens: new Map<string, string>(),
-  intervalMs: 2000,
+  intervalMs: 1000,
 };
 
 const OUT = process.stdout;
@@ -203,7 +203,7 @@ let restored = false;
 
 const HELP = `cc-status — live monitor + control center for Claude tmux sessions.
 
-  cc-status                 open the live monitor (refreshes every 2s)
+  cc-status                 open the live monitor (refreshes every 1s)
   cc-status --interval <s>  refresh every <s> seconds instead
 
 In the monitor:
