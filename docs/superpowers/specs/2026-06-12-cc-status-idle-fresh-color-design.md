@@ -36,16 +36,21 @@ both mean the session recently finished.
 Rendering:
 
 ```
-finished ≥5m   ○ idle 12m       (normal color, number shown)
-fresh 10s–5m   ○ idle 2m        (number shown AND STATE column GREEN)
-fresh <10s     ○ idle           (no number yet, STATE column GREEN)
-unknown        ○ idle           (normal color, bare — duration unknown)
+finished ≥5m   ○ idle 12m       (normal color + ○, number shown)
+fresh 10s–5m    idle 2m       (number shown AND STATE column GREEN + fresh glyph)
+fresh <10s      idle          (no number yet, STATE column GREEN + fresh glyph)
+unknown        ○ idle           (normal color + ○, bare — duration unknown)
 ```
+
+A fresh row also swaps the leading `○` for a distinct glyph (`FRESH_GLYPH`,
+Nerd Font PUA `U+F04B2`), so "just finished" reads even where color is lost
+(no-color terminals, logs). The glyph is one codepoint, same as `○`, so the
+column layout and the position-based color splice are unchanged.
 
 - The green is a ~5-minute pulse: a session that recently finished glows green
   until it has been idle 5 minutes, then settles into the normal `○ idle` color.
 - Unseeded / unknown-duration panes never glow — bare-and-normal stays "unknown".
-- Only the `○ idle` text (the STATE column) is colored; the rest of the row keeps
+- Only the STATE column (`○`/glyph + `idle`) is colored; the rest of the row keeps
   its normal color.
 - Existing whole-row colors take precedence: a **selected** row is bold cyan, a
   **waiting** row is bold yellow — neither shows the green STATE column.
@@ -141,3 +146,5 @@ Pure functions only; the live loop is never tested against real Claude.
 - `IDLE_FRESH_WINDOW_MS = 5 * 60_000` — how long after going idle a row stays
   "fresh" (green). Independent of the number-hiding threshold.
 - `FRESH_COLOR = "\x1b[32m"` — the STATE-column color for a freshly-idle row.
+- `FRESH_GLYPH = "\u{F04B2}"` — the STATE glyph for a freshly-idle row (replaces
+  `○`).

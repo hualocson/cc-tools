@@ -47,6 +47,7 @@ const IDLE_TIMER_THRESHOLD_MS = 10_000; // < this: an idle row shows no number y
 const IDLE_FRESH_WINDOW_MS = 5 * 60_000; // < this: row is "just finished" (green STATE column)
 const IDLE_COARSE_AFTER_MS = 10 * 60_000; // ≥ this: drop seconds from the elapsed (12m, not 12m 41s)
 const FRESH_COLOR = "\x1b[32m"; // green — STATE-column color for a freshly-idle ("just finished") row
+const FRESH_GLYPH = "\u{F04B2}"; // STATE glyph for a freshly-idle row (replaces ○; Nerd Font PUA U+F04B2)
 
 /** Truncate to `n` display cells, marking the cut with an ellipsis. */
 function truncate(s: string, n: number): string {
@@ -64,7 +65,7 @@ function fit(s: string, n: number): string {
  * The STATE-column text for a row's state. Pure. `unknown` is the first-frame
  * placeholder — only one frame seen, not enough to classify yet.
  */
-export function stateText(s: Row["state"], timer: string | null): string {
+export function stateText(s: Row["state"], timer: string | null, fresh = false): string {
   switch (s) {
     case "busy":
       return `● busy${timer ? " " + timer : ""}`;
@@ -73,7 +74,7 @@ export function stateText(s: Row["state"], timer: string | null): string {
     case "unknown":
       return "· …";
     default:
-      return `○ idle${timer ? " " + timer : ""}`;
+      return `${fresh ? FRESH_GLYPH : "○"} idle${timer ? " " + timer : ""}`;
   }
 }
 
@@ -117,7 +118,7 @@ export function colorStateColumn(line: string, color: string): string {
  */
 export function formatRow(r: Row, selected: boolean, cols: number, grouped = false): string {
   const marker = selected ? "▸ " : "  ";
-  const state = stateText(r.state, r.timer);
+  const state = stateText(r.state, r.timer, r.fresh);
   const you = r.isSelf ? " (you)" : "";
   const name = grouped
     ? `  ${marker}${fit("w" + r.windowIndex, SESS_W - 2)}`
@@ -343,7 +344,8 @@ In the monitor:
 
 Detection matches cc-msg: a pane is "Claude" when pane_current_command looks like
 a version (e.g. 2.1.170). States: "● busy <elapsed>", "◆ waiting" (blocked on a
-prompt — needs you), "○ idle <elapsed>", and "· …" (just appeared, still classifying).`;
+prompt — needs you), "○ idle <elapsed>" (green "\u{F04B2} idle" while just-finished),
+and "· …" (just appeared, still classifying).`;
 
 function setup(): void {
   OUT.write("\x1b[?1049h"); // alternate screen
@@ -487,7 +489,7 @@ async function preview(): Promise<void> {
     clearInterval(timer);
     timer = null;
   }
-  const stateLabel = stateText(row.state, row.timer);
+  const stateLabel = stateText(row.state, row.timer, row.fresh);
   await livePreview({
     session: row.session,
     windowIndex: row.windowIndex,

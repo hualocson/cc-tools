@@ -381,6 +381,12 @@ test("colorStateColumn clamps the reset when the line ends mid-column", () => {
   );
 });
 
+test("stateText: a fresh idle row swaps ○ for the fresh glyph", () => {
+  expect(stateText("idle", null, true)).toBe("\u{F04B2} idle");
+  expect(stateText("idle", "2m", true)).toBe("\u{F04B2} idle 2m");
+  expect(stateText("idle", null, false)).toBe("○ idle"); // not fresh → default circle
+});
+
 test("stateText renders idle timer like busy, hidden when null", () => {
   expect(stateText("idle", null)).toBe("○ idle");
   expect(stateText("idle", "6m 41s")).toBe("○ idle 6m 41s");
@@ -413,10 +419,11 @@ test("trackIdle: idle→busy→idle starts a fresh count on the return", () => {
   expect(idleSince.get("%1")).toBe(3_000); // witnessed return → fresh now, not 100
 });
 
-test("formatRow: a fresh idle row colors only the STATE column green", () => {
+test("formatRow: a fresh idle row colors only the STATE column green and uses the fresh glyph", () => {
   const r: Row = { ...row("%1", "idle"), fresh: true, timer: null };
   const out = formatRow(r, false, 80);
-  expect(out).toContain("○ idle");
+  expect(out).toContain("\u{F04B2} idle"); // fresh glyph, not ○
+  expect(out).not.toContain("○ idle");
   expect(out).toContain("\x1b[32m"); // green
   expect(out).toContain("\x1b[0m"); // reset
   expect(out).not.toContain("\x1b[1;36m"); // not selected
@@ -444,5 +451,5 @@ test("formatRow: a selected fresh idle row is whole-row cyan, no green", () => {
 test("formatRow: a grouped fresh idle row colors the STATE column at the same position", () => {
   const r: Row = { ...row("%1", "idle"), fresh: true, timer: null };
   const out = formatRow(r, false, 80, true); // grouped child row
-  expect(out).toContain("\x1b[32m○ idle"); // green lands exactly on the STATE column in grouped layout too
+  expect(out).toContain("\x1b[32m\u{F04B2} idle"); // green + fresh glyph land exactly on the STATE column in grouped layout too
 });
