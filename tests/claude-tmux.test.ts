@@ -3,6 +3,7 @@
 
 import { afterAll, expect, test } from "bun:test";
 import { capturePane, ccPaste, classifyState, isClaudeCmd, isWaitingPrompt, paneIsIdle, resolveTarget, tmux, claudePanes, selfPane, ambiguousSessionError, previewPopupArgs, type Pane } from "../src/claude-tmux.ts";
+import { buildRows, formatRow, stateText, type Row } from "../bin/cc-status.ts";
 
 const S = `cctest-${process.pid}`;
 const created = new Set<string>();
@@ -201,6 +202,43 @@ test("previewPopupArgs single-quotes a session name with a quote", () => {
     pid: 7,
   });
   expect(args.join(" ")).toContain("'wei'\\''rd'");
+});
+
+test("stateText: each state maps to its marker", () => {
+  expect(stateText("busy", "53s")).toBe("● busy 53s");
+  expect(stateText("busy", null)).toBe("● busy");
+  expect(stateText("waiting", null)).toBe("◆ waiting");
+  expect(stateText("idle", null)).toBe("○ idle");
+  expect(stateText("unknown", null)).toBe("· …");
+});
+
+test("buildRows: a first-seen pane is the unknown placeholder", () => {
+  const rows = buildRows([fakePane({ paneId: "%9" })], new Map(), new Map([["%9", "> prompt"]]), "%self");
+  expect(rows[0].state).toBe("unknown");
+});
+
+test("buildRows: a previously-seen quiet pane is idle", () => {
+  const prev = new Map([["%9", "> prompt"]]);
+  const cur = new Map([["%9", "> prompt"]]);
+  const rows = buildRows([fakePane({ paneId: "%9" })], prev, cur, "%self");
+  expect(rows[0].state).toBe("idle");
+});
+
+test("buildRows: a previously-seen menu pane is waiting", () => {
+  const prev = new Map([["%9", "❯ 1. Yes"]]);
+  const cur = new Map([["%9", "❯ 1. Yes"]]);
+  const rows = buildRows([fakePane({ paneId: "%9" })], prev, cur, "%self");
+  expect(rows[0].state).toBe("waiting");
+});
+
+test("formatRow: a waiting row shows the ◆ marker in bold yellow", () => {
+  const row: Row = {
+    session: "s", paneId: "%1", windowIndex: "1", state: "waiting", timer: null,
+    ver: "2.1.170", title: "t", isSelf: false, label: "s",
+  };
+  const out = formatRow(row, false, 80);
+  expect(out).toContain("◆ waiting");
+  expect(out).toContain("\x1b[1;33m"); // bold yellow
 });
 
 test("a grouped session's select-window does not move the original (invariant #2)", async () => {

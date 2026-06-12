@@ -9,7 +9,7 @@ const row = (over: Partial<Row> = {}): Row => ({
   session: "bp#710",
   paneId: "%1",
   windowIndex: "1",
-  busy: false,
+  state: "idle",
   timer: null,
   ver: "2.1.170",
   title: "review",
@@ -34,7 +34,7 @@ test("formatRow: an unselected row carries no color codes", () => {
 });
 
 test("formatRow: a busy row shows the timer", () => {
-  const line = formatRow(row({ busy: true, timer: "53s" }), false, 80);
+  const line = formatRow(row({ state: "busy", timer: "53s" }), false, 80);
   expect(line.startsWith("  ")).toBe(true);
   expect(line).toContain("● busy 53s");
 });
@@ -123,14 +123,14 @@ test("buildRows: duplicate sessions get a ⟨w⟩ label and sort by window", () 
 });
 
 test("formatHeader: bold session summary", () => {
-  const h = formatHeader({ session: "bp#710", count: 2, busy: 1 }, 80);
+  const h = formatHeader({ session: "bp#710", count: 2, busy: 1, waiting: 0 }, 80);
   expect(h.startsWith("\x1b[1m  ")).toBe(true); // bold + 2-space indent to align with the name column
   expect(h).toContain("bp#710  (2 · 1 busy)");
   expect(h.endsWith("\x1b[0m")).toBe(true);
 });
 
 test("formatRow grouped: child shows window index, indented, no session name", () => {
-  const line = formatRow(row({ windowIndex: "2", busy: true, timer: "53s" }), false, 80, true);
+  const line = formatRow(row({ windowIndex: "2", state: "busy", timer: "53s" }), false, 80, true);
   expect(line.startsWith("    ")).toBe(true); // 2-space indent + 2-space (unselected) marker
   expect(line).toContain("w2");
   expect(line).toContain("● busy 53s");
@@ -153,11 +153,11 @@ test("buildDisplay: singletons produce no headers", () => {
 
 test("buildDisplay: a multi-pane session gets a header then grouped children", () => {
   const rows = [
-    row({ session: "bp#710", paneId: "%1", windowIndex: "1", busy: false }),
-    row({ session: "bp#710", paneId: "%2", windowIndex: "2", busy: true }),
+    row({ session: "bp#710", paneId: "%1", windowIndex: "1", state: "idle" }),
+    row({ session: "bp#710", paneId: "%2", windowIndex: "2", state: "busy" }),
   ];
   const d = buildDisplay(rows);
-  expect(d[0]).toEqual({ kind: "header", session: "bp#710", count: 2, busy: 1 });
+  expect(d[0]).toEqual({ kind: "header", session: "bp#710", count: 2, busy: 1, waiting: 0 });
   expect(d[1]).toMatchObject({ kind: "row", grouped: true });
   expect(d[2]).toMatchObject({ kind: "row", grouped: true });
   expect((d[1] as { row: Row }).row.paneId).toBe("%1"); // window order preserved
@@ -178,12 +178,12 @@ test("buildRows: keyword in the capture marks the row busy", () => {
   const panes = [pane({ paneId: "%1" })];
   const cur = new Map([["%1", "esc to interrupt"]]);
   const rows = buildRows(panes, cur, cur, "");
-  expect(rows[0].busy).toBe(true);
+  expect(rows[0].state).toBe("busy");
 });
 
-test("buildRows: a first-seen pane is not falsely busy", () => {
+test("buildRows: a first-seen pane is the unknown placeholder", () => {
   const panes = [pane({ paneId: "%1" })];
   const cur = new Map([["%1", "just a quiet prompt"]]);
   const rows = buildRows(panes, new Map(), cur, "");
-  expect(rows[0].busy).toBe(false);
+  expect(rows[0].state).toBe("unknown");
 });

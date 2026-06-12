@@ -25,7 +25,7 @@ export interface Row {
   session: string;
   paneId: string;
   windowIndex: string;
-  busy: boolean;
+  state: "busy" | "waiting" | "idle" | "unknown";
   timer: string | null;
   ver: string;
   title: string;
@@ -50,12 +50,30 @@ function fit(s: string, n: number): string {
 }
 
 /**
+ * The STATE-column text for a row's state. Pure. `unknown` is the first-frame
+ * placeholder — only one frame seen, not enough to classify yet.
+ */
+export function stateText(s: Row["state"], timer: string | null): string {
+  switch (s) {
+    case "busy":
+      return `● busy${timer ? " " + timer : ""}`;
+    case "waiting":
+      return "◆ waiting";
+    case "unknown":
+      return "· …";
+    default:
+      return "○ idle";
+  }
+}
+
+/**
  * A bold session-group header line, e.g. "  bp#710  (2 · 1 busy)". Pure. Indented
  * 2 spaces so the session name lines up with the flat rows' name column (which
  * sits past the 2-char selection marker).
  */
-export function formatHeader(h: { session: string; count: number; busy: number }, cols: number): string {
-  return `\x1b[1m  ${truncate(`${h.session}  (${h.count} · ${h.busy} busy)`, cols - 2)}\x1b[0m`;
+export function formatHeader(h: { session: string; count: number; busy: number; waiting: number }, cols: number): string {
+  const tally = `${h.count} · ${h.busy} busy${h.waiting ? `, ${h.waiting} waiting` : ""}`;
+  return `\x1b[1m  ${truncate(`${h.session}  (${tally})`, cols - 2)}\x1b[0m`;
 }
 
 /**
@@ -68,17 +86,20 @@ export function formatHeader(h: { session: string; count: number; busy: number }
  */
 export function formatRow(r: Row, selected: boolean, cols: number, grouped = false): string {
   const marker = selected ? "▸ " : "  ";
-  const state = r.busy ? `● busy${r.timer ? " " + r.timer : ""}` : "○ idle";
+  const state = stateText(r.state, r.timer);
   const you = r.isSelf ? " (you)" : "";
   const name = grouped
     ? `  ${marker}${fit("w" + r.windowIndex, SESS_W - 2)}`
     : `${marker}${fit(r.label, SESS_W)}`;
   const line = truncate(`${name} ${fit(state, STATE_W)} ${fit(r.ver, VER_W)} ${r.title}${you}`, cols);
-  return selected ? `\x1b[1;36m${line}\x1b[0m` : line;
+  if (selected) return `\x1b[1;36m${line}\x1b[0m`;
+  if (r.state === "waiting") return `\x1b[1;33m${line}\x1b[0m`; // bold yellow — needs you
+  if (r.state === "unknown") return `\x1b[2m${line}\x1b[0m`; // dim — first-frame placeholder
+  return line;
 }
 
 export type DisplayLine =
-  | { kind: "header"; session: string; count: number; busy: number }
+  | { kind: "header"; session: string; count: number; busy: number; waiting: number }
   | { kind: "row"; row: Row; grouped: boolean };
 
 /**
@@ -101,7 +122,8 @@ export function buildDisplay(rows: Row[]): DisplayLine[] {
         kind: "header",
         session: group[0].session,
         count: group.length,
-        busy: group.filter((r) => r.busy).length,
+        busy: group.filter((r) => r.state === "busy").length,
+        waiting: group.filter((r) => r.state === "waiting").length,
       });
       for (const r of group) out.push({ kind: "row", row: r, grouped: true });
     }
@@ -142,9 +164,8 @@ export function renderFrame(rows: Row[], cursorPane: string, cols: number, foote
  * Panes + captured screens → sorted Row[]. Identity is the pane id, so two
  * Claudes in the same session stay distinct. Sorted by session name then window
  * (stable, so a pane-tracked cursor stays put across refreshes). When a session
- * holds more than one pane, its label gets a ⟨w<n>⟩ suffix. A pane absent from
- * prevScreens compares against its own current frame, so it is never falsely
- * busy on frame 1. Pure.
+ * holds more than one pane, its label gets a ⟨w<n>⟩ suffix. A never-before-seen
+ * pane is the `unknown` placeholder for one tick, not a guessed state. Pure.
  */
 export function buildRows(
   panes: Pane[],
@@ -157,14 +178,24 @@ export function buildRows(
   return panes
     .map((p) => {
       const cur = curScreens.get(p.paneId) ?? "";
-      const prev = prevScreens.get(p.paneId) ?? cur;
-      const { busy, timer } = classifyState(prev, cur);
+      let state: Row["state"];
+      let timer: string | null;
+      if (!prevScreens.has(p.paneId)) {
+        // First observation: one frame isn't enough to classify — show a
+        // placeholder rather than committing to a guess that flips next frame.
+        state = "unknown";
+        timer = null;
+      } else {
+        const r = classifyState(prevScreens.get(p.paneId) ?? cur, cur);
+        state = r.state;
+        timer = r.timer;
+      }
       const label = (counts.get(p.session) ?? 0) > 1 ? `${p.session} ⟨w${p.windowIndex}⟩` : p.session;
       return {
         session: p.session,
         paneId: p.paneId,
         windowIndex: p.windowIndex,
-        busy,
+        state,
         timer,
         ver: p.cmd,
         title: p.title,
@@ -214,7 +245,8 @@ In the monitor:
   q / Ctrl-C   quit
 
 Detection matches cc-msg: a pane is "Claude" when pane_current_command looks like
-a version (e.g. 2.1.170). A busy session shows "● busy <elapsed>", idle shows "○ idle".`;
+a version (e.g. 2.1.170). States: "● busy <elapsed>", "◆ waiting" (blocked on a
+prompt — needs you), "○ idle", and "· …" (just appeared, still classifying).`;
 
 function setup(): void {
   OUT.write("\x1b[?1049h"); // alternate screen
@@ -256,10 +288,12 @@ function footer(): string[] {
   }
   if (state.mode === "confirm") {
     const t = state.rows.find((r) => r.paneId === state.targetPane);
-    return [`${t?.label ?? state.targetPane} is busy — send anyway? (y / n)`];
+    const why = t?.state === "waiting" ? "waiting on a prompt" : "busy";
+    return [`${t?.label ?? state.targetPane} is ${why} — send anyway? (y / n)`];
   }
-  const busy = state.rows.filter((r) => r.busy).length;
-  const help = `${state.rows.length} sessions · ${busy} busy · ↑↓ select · Enter preview · g go · m message · q quit`;
+  const busy = state.rows.filter((r) => r.state === "busy").length;
+  const waiting = state.rows.filter((r) => r.state === "waiting").length;
+  const help = `${state.rows.length} sessions · ${busy} busy · ${waiting} waiting · ↑↓ select · Enter preview · g go · m message · q quit`;
   return [state.flash || help];
 }
 
@@ -320,7 +354,7 @@ async function preview(): Promise<void> {
     clearInterval(timer);
     timer = null;
   }
-  const stateLabel = row.busy ? `● busy${row.timer ? " " + row.timer : ""}` : "○ idle";
+  const stateLabel = stateText(row.state, row.timer);
   await livePreview({
     session: row.session,
     windowIndex: row.windowIndex,
@@ -354,7 +388,8 @@ async function send(): Promise<void> {
 
 function attemptSend(): void {
   const row = state.rows.find((r) => r.paneId === state.targetPane);
-  if (row?.busy) {
+  if (row && row.state !== "idle") {
+    // busy, waiting, or still-classifying → confirm before injecting text
     state.mode = "confirm";
     render();
     return;
