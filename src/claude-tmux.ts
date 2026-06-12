@@ -208,6 +208,59 @@ export function previewPopupArgs(o: PreviewOpts): string[] {
   return ["display-popup", "-w", "90%", "-h", "90%", "-T", `${o.label} · ${o.state}`, "-E", inner];
 }
 
+/** The forwarding key-table the preview popup switches into for transcript mode. */
+const TRANSCRIPT_TABLE = "ccpreview-t";
+/** tmux command separator inside ONE binding (literal backslash-semicolon). A bare
+ * ";" argv element would split into a separate top-level command instead. */
+const SEQ = "\\;";
+
+/** Named (non-printable) keys forwarded verbatim in transcript mode. */
+const TRANSCRIPT_NAMED_KEYS = [
+  "Space", "Enter", "Tab", "BSpace",
+  "Up", "Down", "Left", "Right",
+  "PageUp", "PageDown", "Home", "End",
+];
+
+/**
+ * Every key forwarded to the watched pane in transcript mode. Printable ASCII
+ * (minus the two tmux command-meta chars ";" and "\" that can't be cleanly sent
+ * from a binding), the named navigation keys, and Ctrl combos C-a..C-z except the
+ * aliases of already-named keys (C-h=BSpace, C-i=Tab, C-m=Enter). Pure.
+ */
+export function transcriptForwardKeys(): string[] {
+  const printable: string[] = [];
+  for (let c = 0x21; c <= 0x7e; c++) {
+    const ch = String.fromCharCode(c);
+    if (ch === ";" || ch === "\\") continue;
+    printable.push(ch);
+  }
+  const ctrlSkip = new Set(["h", "i", "m"]);
+  const ctrl: string[] = [];
+  for (let c = 0x61; c <= 0x7a; c++) {
+    const ch = String.fromCharCode(c);
+    if (!ctrlSkip.has(ch)) ctrl.push(`C-${ch}`);
+  }
+  return [...printable, ...TRANSCRIPT_NAMED_KEYS, ...ctrl];
+}
+
+/**
+ * The `tmux(...)` argv arrays that build transcript mode: the `o` enter-toggle in
+ * the watch table, the `Esc` exit-toggle in the transcript table, and a send-keys
+ * binding per forwarded key. Both toggles send Ctrl+O (Claude's transcript toggle,
+ * shared with the watched user) and flip the session `key-table` option so the mode
+ * persists. Pure — no tmux call here, so it is unit-testable like previewPopupArgs.
+ */
+export function transcriptKeytableBindings(): string[][] {
+  const forward = transcriptForwardKeys().map(
+    (k) => ["bind-key", "-T", TRANSCRIPT_TABLE, k, "send-keys", k],
+  );
+  return [
+    ["bind-key", "-T", "ccpreview", "o", "send-keys", "C-o", SEQ, "set-option", "key-table", TRANSCRIPT_TABLE],
+    ["bind-key", "-T", TRANSCRIPT_TABLE, "Escape", "send-keys", "C-o", SEQ, "set-option", "key-table", "ccpreview"],
+    ...forward,
+  ];
+}
+
 /** Idempotently bind q/Escape → detach-client in the ccpreview key table. */
 export async function ensurePreviewKeytable(): Promise<void> {
   await tmux(["bind-key", "-T", "ccpreview", "q", "detach-client"]);

@@ -2,7 +2,7 @@
 // Creates throwaway tmux sessions (named cctest-*) and tears them down after.
 
 import { afterAll, expect, test } from "bun:test";
-import { capturePane, ccPaste, classifyState, isClaudeCmd, paneIsIdle, resolveTarget, tmux, claudePanes, selfPane, ambiguousSessionError, previewPopupArgs, ensurePreviewKeytable, type Pane } from "../src/claude-tmux.ts";
+import { capturePane, ccPaste, classifyState, isClaudeCmd, paneIsIdle, resolveTarget, tmux, claudePanes, selfPane, ambiguousSessionError, previewPopupArgs, ensurePreviewKeytable, transcriptForwardKeys, transcriptKeytableBindings, type Pane } from "../src/claude-tmux.ts";
 
 const S = `cctest-${process.pid}`;
 const created = new Set<string>();
@@ -195,4 +195,45 @@ test("a grouped session's select-window does not move the original (invariant #2
   await tmux(["select-window", "-t", `${grp}:${other}`]); // move the GROUP member, not orig
   const after = (await tmux(["display-message", "-p", "-t", orig, "#{window_index}"])).stdout.trim();
   expect(after).toBe(before); // original is unmoved — the core safety claim
+});
+
+test("transcriptForwardKeys covers nav/search keys and excludes tmux-meta", () => {
+  const keys = transcriptForwardKeys();
+  // navigation + search keys Claude's transcript uses
+  for (const k of ["j", "k", "g", "G", "/", "o", "q", "Space", "Up", "Down", "PageUp", "PageDown", "Home", "End"]) {
+    expect(keys).toContain(k);
+  }
+  // tmux command-meta chars are excluded (can't be cleanly forwarded)
+  expect(keys).not.toContain(";");
+  expect(keys).not.toContain("\\");
+  // Escape is reserved as the exit key, never forwarded
+  expect(keys).not.toContain("Escape");
+  // Ctrl combos: included except aliases of named keys
+  expect(keys).toContain("C-u");
+  expect(keys).toContain("C-o");
+  expect(keys).not.toContain("C-h"); // = BSpace
+  expect(keys).not.toContain("C-i"); // = Tab
+  expect(keys).not.toContain("C-m"); // = Enter
+});
+
+test("transcriptKeytableBindings wires enter/exit toggles and a send-keys per forwarded key", () => {
+  const binds = transcriptKeytableBindings();
+  const SEQ = String.fromCharCode(92) + ";"; // literal backslash-semicolon
+
+  // enter binding lives in the watch table and switches to ccpreview-t
+  expect(binds).toContainEqual([
+    "bind-key", "-T", "ccpreview", "o",
+    "send-keys", "C-o", SEQ, "set-option", "key-table", "ccpreview-t",
+  ]);
+  // exit binding lives in ccpreview-t and switches back to watch
+  expect(binds).toContainEqual([
+    "bind-key", "-T", "ccpreview-t", "Escape",
+    "send-keys", "C-o", SEQ, "set-option", "key-table", "ccpreview",
+  ]);
+  // every forwarded key has a send-keys binding in ccpreview-t
+  for (const k of transcriptForwardKeys()) {
+    expect(binds).toContainEqual(["bind-key", "-T", "ccpreview-t", k, "send-keys", k]);
+  }
+  // Escape is never bound to forward itself
+  expect(binds).not.toContainEqual(["bind-key", "-T", "ccpreview-t", "Escape", "send-keys", "Escape"]);
 });
