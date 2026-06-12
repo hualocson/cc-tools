@@ -363,6 +363,16 @@ async function preview(): Promise<void> {
     state: stateLabel,
     pid: process.pid,
   });
+  // We just drove this pane through the shared PTY, so its screen changed while
+  // the tick was paused. Diffing the frozen pre-popup frame against the post-popup
+  // screen would trip the movement backstop and show a false "busy". Re-baseline
+  // only this pane to its current screen so the next refresh diffs against a fresh
+  // frame — the row keeps its prior state and never shows the `· …` placeholder.
+  try {
+    state.prevScreens.set(row.paneId, await capturePane(row.paneId));
+  } catch {
+    // pane went away while the popup was up — leave its baseline as-is
+  }
   // Resume the tick and repaint (the popup left the screen needing a redraw).
   timer = setInterval(() => void refresh().catch(() => {}), state.intervalMs);
   render();
