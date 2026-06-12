@@ -14,6 +14,17 @@ keeps an independent active-window pointer**, so you can pin it to a specific
 window and attach read-only without disturbing the user's real client — the basis
 for a live read-only pane preview in a `display-popup`. Verified on tmux 3.6a.
 
+**tmux blocks `send-keys` from a read-only (`attach -r`) client — it errors "client
+is read-only".** `detach-client` is read-only-safe (so q/Esc-to-detach works under
+`-r`), but `send-keys` is not. A popup that needs to forward keystrokes into the pane
+must attach **writable**; you can't have both a hard read-only guard and key forwarding.
+
+**A grouped session (`new-session -t <orig>`) attached WRITABLE inside a
+`display-popup` is a fully interactive view of a shared pane that doesn't disturb the
+real client's window focus** (grouped sessions keep an independent active-window
+pointer). Pin it with `select-window -t <grp>:<n>`; close by detaching (prefix `d`),
+which lets the inner script `kill-session` and dismiss the popup.
+
 ## Terminal UI
 
 **Flicker-free TUI loop: never `\x1b[2J` per frame.** Use cursor-home `\x1b[H` +
