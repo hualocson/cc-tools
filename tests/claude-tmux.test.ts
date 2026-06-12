@@ -200,15 +200,15 @@ test("a grouped session's select-window does not move the original (invariant #2
 
 test("transcriptForwardKeys covers nav/search keys and excludes tmux-meta", () => {
   const keys = transcriptForwardKeys();
-  // navigation + search keys Claude's transcript uses
-  for (const k of ["j", "k", "g", "G", "/", "o", "Space", "Up", "Down", "PageUp", "PageDown", "Home", "End"]) {
+  // navigation + search keys Claude's transcript uses; Escape forwards so it can
+  // cancel Claude's transcript search
+  for (const k of ["j", "k", "g", "G", "/", "o", "Escape", "Space", "Up", "Down", "PageUp", "PageDown", "Home", "End"]) {
     expect(keys).toContain(k);
   }
   // tmux command-meta chars are excluded (can't be cleanly forwarded)
   expect(keys).not.toContain(";");
   expect(keys).not.toContain("\\");
-  // Escape and q are reserved exit keys, never forwarded as plain sends
-  expect(keys).not.toContain("Escape");
+  // q is the reserved exit key, never forwarded as a plain send
   expect(keys).not.toContain("q");
   // Ctrl combos: included except aliases of named keys
   expect(keys).toContain("C-u");
@@ -227,22 +227,18 @@ test("transcriptKeytableBindings wires enter/exit toggles and a send-keys per fo
     "bind-key", "-T", "ccpreview", "o",
     "send-keys", "C-o", SEQ, "set-option", "key-table", "ccpreview-t",
   ]);
-  // Esc exit: send Ctrl+O (close Claude's transcript) then back to watch
-  expect(binds).toContainEqual([
-    "bind-key", "-T", "ccpreview-t", "Escape",
-    "send-keys", "C-o", SEQ, "set-option", "key-table", "ccpreview",
-  ]);
   // q exit: forward q (Claude's native transcript exit) then back to watch
   expect(binds).toContainEqual([
     "bind-key", "-T", "ccpreview-t", "q",
     "send-keys", "q", SEQ, "set-option", "key-table", "ccpreview",
   ]);
+  // Escape forwards plainly (so it reaches Claude's search to cancel it)
+  expect(binds).toContainEqual(["bind-key", "-T", "ccpreview-t", "Escape", "send-keys", "Escape"]);
   // every forwarded key has a send-keys binding in ccpreview-t
   for (const k of transcriptForwardKeys()) {
     expect(binds).toContainEqual(["bind-key", "-T", "ccpreview-t", k, "send-keys", k]);
   }
-  // Escape and q are never bound to plainly forward themselves (they're exits)
-  expect(binds).not.toContainEqual(["bind-key", "-T", "ccpreview-t", "Escape", "send-keys", "Escape"]);
+  // q is the exit, never bound to plainly forward itself
   expect(binds).not.toContainEqual(["bind-key", "-T", "ccpreview-t", "q", "send-keys", "q"]);
 });
 
@@ -255,7 +251,8 @@ test("ensurePreviewKeytable registers the transcript table and the o enter-toggl
   expect(watch).toMatch(/ o\s+send-keys C-o.*set-option key-table ccpreview-t/);
   // Any routes every other key to a no-op, so the writable attach leaks nothing
   expect(watch).toMatch(/Any\s+refresh-client/);
-  // transcript table forwards j and exits on Escape
+  // transcript table forwards j and Escape, and exits on q
   expect(trans).toMatch(/\bj\b\s+send-keys j/);
-  expect(trans).toMatch(/Escape\s+send-keys C-o.*set-option key-table ccpreview/);
+  expect(trans).toMatch(/Escape\s+send-keys Escape/);
+  expect(trans).toMatch(/\bq\s+send-keys q.*set-option key-table ccpreview/);
 });

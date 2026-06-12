@@ -219,9 +219,11 @@ export function previewPopupArgs(o: PreviewOpts): string[] {
  * ";" argv element would split into a separate top-level command instead. */
 const SEQ = "\\;";
 
-/** Named (non-printable) keys forwarded verbatim in transcript mode. */
+/** Named (non-printable) keys forwarded verbatim in transcript mode. Escape is
+ * forwarded so it reaches Claude's transcript search to cancel it; the popup's own
+ * exit is `q` (see transcriptKeytableBindings), not Escape. */
 const TRANSCRIPT_NAMED_KEYS = [
-  "Space", "Enter", "Tab", "BSpace",
+  "Escape", "Space", "Enter", "Tab", "BSpace",
   "Up", "Down", "Left", "Right",
   "PageUp", "PageDown", "Home", "End",
 ];
@@ -254,12 +256,12 @@ export function transcriptForwardKeys(): string[] {
 
 /**
  * The `tmux(...)` argv arrays that build transcript mode: the `o` enter-toggle in
- * the watch table, two exit bindings in the transcript table, and a send-keys
- * binding per forwarded key. Exits return the popup to the read-only watch table
- * AND leave Claude's transcript — they must stay in sync, or the popup would keep
- * forwarding into Claude's normal prompt:
- *   - `q` forwards `q` (Claude's own transcript-exit key) then flips to watch.
- *   - `Esc` sends Ctrl+O (Claude's transcript toggle, opened by `o`) then flips.
+ * the watch table, the `q` exit in the transcript table, and a send-keys binding
+ * per forwarded key (Escape among them, so it reaches Claude's search). `q` is the
+ * single popup exit: it forwards `q` (Claude's own transcript-exit key) AND flips
+ * the session `key-table` back to watch in one keystroke, so the popup never keeps
+ * forwarding into Claude's normal prompt after the transcript closes. Every other
+ * key — Esc, `/`, j/k, letters — passes straight through to Claude's transcript.
  * `set-option key-table` makes the mode persist. Pure — unit-testable.
  */
 export function transcriptKeytableBindings(): string[][] {
@@ -268,7 +270,6 @@ export function transcriptKeytableBindings(): string[][] {
   );
   return [
     ["bind-key", "-T", WATCH_TABLE, "o", "send-keys", "C-o", SEQ, "set-option", "key-table", TRANSCRIPT_TABLE],
-    ["bind-key", "-T", TRANSCRIPT_TABLE, "Escape", "send-keys", "C-o", SEQ, "set-option", "key-table", WATCH_TABLE],
     ["bind-key", "-T", TRANSCRIPT_TABLE, "q", "send-keys", "q", SEQ, "set-option", "key-table", WATCH_TABLE],
     ...forward,
   ];
