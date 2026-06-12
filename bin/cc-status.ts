@@ -373,6 +373,7 @@ const state = {
   prevScreens: new Map<string, string>(),
   prevState: new Map<string, Row["state"]>(),
   idleSince: new Map<string, number>(),
+  idleWitnessed: new Set<string>(),
   intervalMs: 1000,
 };
 
@@ -490,7 +491,7 @@ async function refresh(): Promise<void> {
         if (!mtimeCache.has(cwd)) mtimeCache.set(cwd, await newestTranscriptMtime(cwd));
       }),
   );
-  trackIdle(state.rows, paneCwd, state.prevState, state.idleSince, now, (cwd) =>
+  trackIdle(state.rows, paneCwd, state.prevState, state.idleSince, state.idleWitnessed, now, (cwd) =>
     mtimeCache.get(cwd) ?? null,
   );
   for (const r of state.rows) {
@@ -498,7 +499,7 @@ async function refresh(): Promise<void> {
       const since = state.idleSince.get(r.paneId);
       if (since !== undefined) {
         r.timer = idleTimerText(since, now);
-        r.fresh = isFresh(since, now); // green "just finished" window (own threshold, ≠ timer)
+        r.fresh = isFresh(since, now) && state.idleWitnessed.has(r.paneId); // green only for witnessed finishes
       }
     }
   }
