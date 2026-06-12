@@ -178,6 +178,36 @@ export function ambiguousSessionError(session: string, panes: Pane[]): string | 
   return `"${session}" has ${inSession.length} Claude panes — target one precisely with its pane id:\n${list}`;
 }
 
+export interface PreviewOpts {
+  session: string;
+  windowIndex: string;
+  paneId: string;
+  label: string;
+  state: string;
+  pid: number;
+}
+
+/**
+ * Build the `tmux display-popup` argv (for tmux(...)) that shows the EXACT
+ * selected pane live and read-only. The inner shell script creates a throwaway
+ * grouped session (shares windows, independent active-window so the real client
+ * is undisturbed), pins it to the pane's window, attaches read-only, and kills
+ * it on detach. The `ccpreview` key-table (set elsewhere) makes q/Esc detach.
+ * Pure — no tmux call here, so it is unit-testable.
+ */
+export function previewPopupArgs(o: PreviewOpts): string[] {
+  const tmp = `ccprev-${o.pid}-${o.paneId.replace("%", "")}`;
+  const q = (s: string) => `'${s.replace(/'/g, "'\\''")}'`; // POSIX single-quote
+  const inner = [
+    `tmux new-session -d -s ${q(tmp)} -t ${q(o.session)}`,
+    `tmux set-option -t ${q(tmp)} key-table ccpreview`,
+    `tmux select-window -t ${q(`${tmp}:${o.windowIndex}`)}`,
+    `tmux attach -r -t ${q(tmp)}`,
+    `tmux kill-session -t ${q(tmp)} 2>/dev/null`,
+  ].join("; ");
+  return ["display-popup", "-w", "90%", "-h", "90%", "-T", `${o.label} · ${o.state}`, "-E", inner];
+}
+
 /**
  * Deliver <msg> to a resolved tmux <dest>. submit (default true) presses Enter;
  * false leaves the text in the input box unsent. Multi-line safe: load-buffer /

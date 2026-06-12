@@ -2,7 +2,7 @@
 // Creates throwaway tmux sessions (named cctest-*) and tears them down after.
 
 import { afterAll, expect, test } from "bun:test";
-import { capturePane, ccPaste, classifyState, isClaudeCmd, paneIsIdle, resolveTarget, tmux, claudePanes, selfPane, ambiguousSessionError, type Pane } from "../src/claude-tmux.ts";
+import { capturePane, ccPaste, classifyState, isClaudeCmd, paneIsIdle, resolveTarget, tmux, claudePanes, selfPane, ambiguousSessionError, previewPopupArgs, type Pane } from "../src/claude-tmux.ts";
 
 const S = `cctest-${process.pid}`;
 const created = new Set<string>();
@@ -137,4 +137,36 @@ test("ambiguousSessionError: lists panes when a session repeats", () => {
   expect(msg).toContain("%1");
   expect(msg).toContain("%2");
   expect(msg).toContain("window 2");
+});
+
+test("previewPopupArgs builds a read-only exact-pane popup argv", () => {
+  const args = previewPopupArgs({
+    session: "bp#710",
+    windowIndex: "2",
+    paneId: "%395",
+    label: "bp#710 ⟨w2⟩",
+    state: "● busy 53s",
+    pid: 50321,
+  });
+  const joined = args.join(" ");
+  expect(args[0]).toBe("display-popup");
+  expect(args).toContain("-E");
+  expect(args).toContain("bp#710 ⟨w2⟩ · ● busy 53s"); // -T title element
+  expect(joined).toContain("new-session -d -s 'ccprev-50321-395' -t 'bp#710'");
+  expect(joined).toContain("set-option -t 'ccprev-50321-395' key-table ccpreview");
+  expect(joined).toContain("select-window -t 'ccprev-50321-395:2'");
+  expect(joined).toContain("attach -r -t 'ccprev-50321-395'");
+  expect(joined).toContain("kill-session -t 'ccprev-50321-395'");
+});
+
+test("previewPopupArgs single-quotes a session name with a quote", () => {
+  const args = previewPopupArgs({
+    session: "wei'rd",
+    windowIndex: "1",
+    paneId: "%1",
+    label: "x",
+    state: "○ idle",
+    pid: 7,
+  });
+  expect(args.join(" ")).toContain("'wei'\\''rd'");
 });
