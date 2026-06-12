@@ -12,6 +12,7 @@ export interface Pane {
   cmd: string;
   title: string;
   path: string;
+  windowIndex: string;
 }
 
 /** A user-facing error: tools print its message with their name and exit 1. */
@@ -54,13 +55,14 @@ export async function claudePanes(): Promise<Pane[]> {
     "#{pane_current_command}",
     "#{pane_title}",
     "#{pane_current_path}",
+    "#{window_index}",
   ].join("\t");
   const { stdout } = await tmux(["list-panes", "-a", "-F", fmt]);
   const panes: Pane[] = [];
   for (const line of stdout.split("\n")) {
     if (!line) continue;
-    const [session, paneId, cmd, title, path] = line.split("\t");
-    if (isClaudeCmd(cmd)) panes.push({ session, paneId, cmd, title, path });
+    const [session, paneId, cmd, title, path, windowIndex] = line.split("\t");
+    if (isClaudeCmd(cmd)) panes.push({ session, paneId, cmd, title, path, windowIndex });
   }
   return panes;
 }
@@ -68,6 +70,12 @@ export async function claudePanes(): Promise<Pane[]> {
 /** The session this tool is being called from (so tools can avoid self-targeting). */
 export async function selfSession(): Promise<string> {
   const { stdout, code } = await tmux(["display-message", "-p", "#{session_name}"]);
+  return code === 0 ? stdout.trim() : "";
+}
+
+/** The pane id this tool is running in (so tools can avoid self-targeting). */
+export async function selfPane(): Promise<string> {
+  const { stdout, code } = await tmux(["display-message", "-p", "#{pane_id}"]);
   return code === 0 ? stdout.trim() : "";
 }
 
@@ -154,6 +162,20 @@ export async function paneIsIdle(target: string): Promise<boolean> {
   if (/esc to interrupt|\(([0-9]+h )?([0-9]+m )?[0-9]+s · /.test(a)) return false;
   await Bun.sleep(600);
   return a === (await capture());
+}
+
+/**
+ * If <session> holds more than one Claude pane, return a user-facing error that
+ * lists those panes and points at the precise %paneid escape hatch; else null.
+ * Pure — the caller passes all Claude panes and throws CcError on a non-null result.
+ */
+export function ambiguousSessionError(session: string, panes: Pane[]): string | null {
+  const inSession = panes.filter((p) => p.session === session);
+  if (inSession.length <= 1) return null;
+  const list = inSession
+    .map((p) => `  ${p.paneId}  (window ${p.windowIndex}${p.title ? ", " + p.title : ""})`)
+    .join("\n");
+  return `"${session}" has ${inSession.length} Claude panes — target one precisely with its pane id:\n${list}`;
 }
 
 /**

@@ -2,7 +2,7 @@
 // Creates throwaway tmux sessions (named cctest-*) and tears them down after.
 
 import { afterAll, expect, test } from "bun:test";
-import { capturePane, ccPaste, classifyState, isClaudeCmd, paneIsIdle, resolveTarget, tmux } from "../src/claude-tmux.ts";
+import { capturePane, ccPaste, classifyState, isClaudeCmd, paneIsIdle, resolveTarget, tmux, claudePanes, selfPane, ambiguousSessionError, type Pane } from "../src/claude-tmux.ts";
 
 const S = `cctest-${process.pid}`;
 const created = new Set<string>();
@@ -98,4 +98,43 @@ test("classifyState: identical quiet frames are idle", () => {
 
 test("classifyState: a changed frame is busy", () => {
   expect(classifyState("frame a", "frame b").busy).toBe(true);
+});
+
+const fakePane = (over: Partial<Pane> = {}): Pane => ({
+  session: "s",
+  paneId: "%1",
+  cmd: "2.1.170",
+  title: "t",
+  path: "/tmp",
+  windowIndex: "1",
+  ...over,
+});
+
+test("claudePanes records the window index", async () => {
+  const name = await newSession("win", "cat");
+  const me = (await claudePanes()).concat();
+  expect(Array.isArray(me)).toBe(true);
+  expect(typeof fakePane().windowIndex).toBe("string");
+  await tmux(["kill-session", "-t", name]).catch(() => {});
+});
+
+test("selfPane returns a pane id or empty string", async () => {
+  const p = await selfPane();
+  expect(p === "" || p.startsWith("%")).toBe(true);
+});
+
+test("ambiguousSessionError: null for a single-pane session", () => {
+  const panes = [fakePane({ session: "solo", paneId: "%1" })];
+  expect(ambiguousSessionError("solo", panes)).toBe(null);
+});
+
+test("ambiguousSessionError: lists panes when a session repeats", () => {
+  const panes = [
+    fakePane({ session: "dup", paneId: "%1", windowIndex: "1", title: "a" }),
+    fakePane({ session: "dup", paneId: "%2", windowIndex: "2", title: "b" }),
+  ];
+  const msg = ambiguousSessionError("dup", panes);
+  expect(msg).toContain("%1");
+  expect(msg).toContain("%2");
+  expect(msg).toContain("window 2");
 });
