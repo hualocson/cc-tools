@@ -8,11 +8,13 @@ import type { Pane } from "../src/claude-tmux.ts";
 const row = (over: Partial<Row> = {}): Row => ({
   session: "bp#710",
   paneId: "%1",
+  windowIndex: "1",
   busy: false,
   timer: null,
   ver: "2.1.170",
   title: "review",
   isSelf: false,
+  label: "bp#710",
   ...over,
 });
 
@@ -39,7 +41,7 @@ test("formatRow: a row never exceeds the column width", () => {
 });
 
 test("renderFrame: wraps the frame in synchronized output and homes the cursor", () => {
-  const frame = renderFrame([row()], "bp#710", 80, ["footer"]);
+  const frame = renderFrame([row()], "%1", 80, ["footer"]);
   expect(frame.startsWith("\x1b[?2026h")).toBe(true);
   expect(frame).toContain("\x1b[H");
   expect(frame.endsWith("\x1b[?2026l")).toBe(true);
@@ -48,8 +50,8 @@ test("renderFrame: wraps the frame in synchronized output and homes the cursor",
 });
 
 test("renderFrame: marks the selected row and includes the others", () => {
-  const rows = [row({ session: "alpha" }), row({ session: "bp#710" })];
-  const frame = renderFrame(rows, "bp#710", 80, []);
+  const rows = [row({ session: "alpha", paneId: "%1", label: "alpha" }), row({ session: "bp#710", paneId: "%2", label: "bp#710" })];
+  const frame = renderFrame(rows, "%2", 80, []);
   expect(frame).toContain("▸ bp#710");
   expect(frame).toContain("  alpha");
 });
@@ -62,6 +64,7 @@ test("renderFrame: empty session list shows a placeholder", () => {
 const pane = (over: Partial<Pane> = {}): Pane => ({
   session: "bp#710",
   paneId: "%1",
+  windowIndex: "1",
   cmd: "2.1.170",
   title: "t",
   path: "",
@@ -73,7 +76,25 @@ test("buildRows: sorts by session name and flags self", () => {
   const cur = new Map([["%1", "quiet"], ["%2", "quiet"]]);
   const rows = buildRows(panes, cur, cur, "alpha");
   expect(rows.map((r) => r.session)).toEqual(["alpha", "bp#710"]);
-  expect(rows[0].isSelf).toBe(true);
+});
+
+test("buildRows: identity is the pane id, self matched by pane", () => {
+  const panes = [pane({ session: "a", paneId: "%1" }), pane({ session: "b", paneId: "%2" })];
+  const cur = new Map([["%1", "q"], ["%2", "q"]]);
+  const rows = buildRows(panes, cur, cur, "%2"); // selfPane id
+  expect(rows.find((r) => r.paneId === "%2")!.isSelf).toBe(true);
+  expect(rows.find((r) => r.paneId === "%1")!.isSelf).toBe(false);
+});
+
+test("buildRows: duplicate sessions get a ⟨w⟩ label and sort by window", () => {
+  const panes = [
+    pane({ session: "bp#710", paneId: "%2", windowIndex: "2" }),
+    pane({ session: "bp#710", paneId: "%1", windowIndex: "1" }),
+    pane({ session: "solo", paneId: "%9", windowIndex: "1" }),
+  ];
+  const cur = new Map([["%1", "q"], ["%2", "q"], ["%9", "q"]]);
+  const rows = buildRows(panes, cur, cur, "");
+  expect(rows.map((r) => r.label)).toEqual(["bp#710 ⟨w1⟩", "bp#710 ⟨w2⟩", "solo"]);
 });
 
 test("buildRows: keyword in the capture marks the row busy", () => {

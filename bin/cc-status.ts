@@ -23,11 +23,13 @@ const die = (msg: string): never => {
 export interface Row {
   session: string;
   paneId: string;
+  windowIndex: string;
   busy: boolean;
   timer: string | null;
   ver: string;
   title: string;
   isSelf: boolean;
+  label: string; // SESSION column text; gets a ⟨w<n>⟩ suffix when the session repeats
 }
 
 const SESS_W = 30;
@@ -51,7 +53,7 @@ export function formatRow(r: Row, selected: boolean, cols: number): string {
   const marker = selected ? "▸ " : "  ";
   const state = r.busy ? `● busy${r.timer ? " " + r.timer : ""}` : "○ idle";
   const you = r.isSelf ? " (you)" : "";
-  const line = `${marker}${fit(r.session, SESS_W)} ${fit(state, STATE_W)} ${fit(r.ver, VER_W)} ${r.title}${you}`;
+  const line = `${marker}${fit(r.label, SESS_W)} ${fit(state, STATE_W)} ${fit(r.ver, VER_W)} ${r.title}${you}`;
   return truncate(line, cols);
 }
 
@@ -64,12 +66,12 @@ const HEADER = `  ${"SESSION".padEnd(SESS_W)} ${"STATE".padEnd(STATE_W)} ${"VER"
  * when the table shrinks. `footer` is the dynamic status/help/composer lines.
  * Pure: returns the string, writing is the caller's job.
  */
-export function renderFrame(rows: Row[], cursorSession: string, cols: number, footer: string[]): string {
+export function renderFrame(rows: Row[], cursorPane: string, cols: number, footer: string[]): string {
   const lines: string[] = [truncate(HEADER, cols)];
   if (rows.length === 0) {
     lines.push(truncate("  no Claude sessions running", cols));
   } else {
-    for (const r of rows) lines.push(formatRow(r, r.session === cursorSession, cols));
+    for (const r of rows) lines.push(formatRow(r, r.paneId === cursorPane, cols));
   }
   lines.push("");
   for (const f of footer) lines.push(truncate(f, cols));
@@ -81,33 +83,44 @@ export function renderFrame(rows: Row[], cursorSession: string, cols: number, fo
 }
 
 /**
- * Panes + captured screens → sorted Row[]. Sorted by session name (stable, so a
- * name-tracked cursor stays put across refreshes). A pane absent from prevScreens
- * compares against its own current frame, so it is never falsely busy on frame 1.
- * Pure.
+ * Panes + captured screens → sorted Row[]. Identity is the pane id, so two
+ * Claudes in the same session stay distinct. Sorted by session name then window
+ * (stable, so a pane-tracked cursor stays put across refreshes). When a session
+ * holds more than one pane, its label gets a ⟨w<n>⟩ suffix. A pane absent from
+ * prevScreens compares against its own current frame, so it is never falsely
+ * busy on frame 1. Pure.
  */
 export function buildRows(
   panes: Pane[],
   prevScreens: Map<string, string>,
   curScreens: Map<string, string>,
-  self: string,
+  selfPaneId: string,
 ): Row[] {
+  const counts = new Map<string, number>();
+  for (const p of panes) counts.set(p.session, (counts.get(p.session) ?? 0) + 1);
   return panes
     .map((p) => {
       const cur = curScreens.get(p.paneId) ?? "";
       const prev = prevScreens.get(p.paneId) ?? cur;
       const { busy, timer } = classifyState(prev, cur);
+      const label = (counts.get(p.session) ?? 0) > 1 ? `${p.session} ⟨w${p.windowIndex}⟩` : p.session;
       return {
         session: p.session,
         paneId: p.paneId,
+        windowIndex: p.windowIndex,
         busy,
         timer,
         ver: p.cmd,
         title: p.title,
-        isSelf: p.session === self,
+        isSelf: p.paneId === selfPaneId,
+        label,
       };
     })
-    .sort((a, b) => a.session.localeCompare(b.session));
+    .sort(
+      (a, b) =>
+        a.session.localeCompare(b.session) ||
+        a.windowIndex.localeCompare(b.windowIndex, undefined, { numeric: true }),
+    );
 }
 
 // ───────────────────────── interactive loop (untested) ─────────────────────────
