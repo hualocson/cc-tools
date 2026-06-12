@@ -77,7 +77,7 @@ test("capturePane returns the pane's visible text", async () => {
 });
 
 test("classifyState: working-line keyword is busy", () => {
-  expect(classifyState("x", "y\nesc to interrupt\n").busy).toBe(true);
+  expect(classifyState("x", "y\nesc to interrupt\n").state).toBe("busy");
 });
 
 test("classifyState: parses the elapsed timer", () => {
@@ -87,17 +87,25 @@ test("classifyState: parses the elapsed timer", () => {
 });
 
 test("classifyState: a timer means busy", () => {
-  expect(classifyState("(53s · esc", "(53s · esc").busy).toBe(true);
+  expect(classifyState("(53s · esc", "(53s · esc").state).toBe("busy");
 });
 
 test("classifyState: identical quiet frames are idle", () => {
   const r = classifyState("> prompt", "> prompt");
-  expect(r.busy).toBe(false);
+  expect(r.state).toBe("idle");
   expect(r.timer).toBe(null);
 });
 
 test("classifyState: a changed frame is busy", () => {
-  expect(classifyState("frame a", "frame b").busy).toBe(true);
+  expect(classifyState("frame a", "frame b").state).toBe("busy");
+});
+
+test("classifyState: a static menu is waiting", () => {
+  expect(classifyState("❯ 1. Yes", "❯ 1. Yes").state).toBe("waiting");
+});
+
+test("classifyState: generation outranks a menu", () => {
+  expect(classifyState("x", "❯ 1. Yes\n(53s · esc to interrupt)").state).toBe("busy");
 });
 
 test("isWaitingPrompt: numbered menu cursor is waiting", () => {

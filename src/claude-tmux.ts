@@ -136,17 +136,22 @@ export async function capturePane(target: string): Promise<string> {
 }
 
 /**
- * Per-frame idle/busy classification for the live monitor. Busy when the
- * current capture shows a working line (the "esc to interrupt" hint or a
- * "(<elapsed> · " timer) or differs from the previous frame — successive frames
- * are the movement diff, so this needs no 0.6s sleep. `timer` is the parsed
- * elapsed string (e.g. "53s", "6m 41s") when present, else null.
+ * Per-frame state classification for the live monitor. Precedence:
+ *   1. "esc to interrupt" or an elapsed "(<n>s · " timer → busy (active
+ *      generation never coexists with a menu).
+ *   2. a blocking prompt (isWaitingPrompt) → waiting.
+ *   3. the screen moved between frames (prev !== cur) → busy (diff backstop).
+ *   4. otherwise → idle.
+ * Successive frames are the movement diff, so this needs no sleep. `timer` is the
+ * parsed elapsed string (e.g. "53s", "6m 41s") when present, else null.
  */
-export function classifyState(prev: string, cur: string): { busy: boolean; timer: string | null } {
+export function classifyState(prev: string, cur: string): { state: "busy" | "waiting" | "idle"; timer: string | null } {
   const m = cur.match(/\(((?:[0-9]+h )?(?:[0-9]+m )?[0-9]+s) · /);
   const timer = m ? m[1] : null;
-  const busy = /esc to interrupt/.test(cur) || timer !== null || prev !== cur;
-  return { busy, timer };
+  if (/esc to interrupt/.test(cur) || timer !== null) return { state: "busy", timer };
+  if (isWaitingPrompt(cur)) return { state: "waiting", timer };
+  if (prev !== cur) return { state: "busy", timer };
+  return { state: "idle", timer };
 }
 
 /**
