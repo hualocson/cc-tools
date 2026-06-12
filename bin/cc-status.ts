@@ -62,6 +62,52 @@ function fit(s: string, n: number): string {
 }
 
 /**
+ * Truncate to `n` display cells by cutting the MIDDLE, keeping the head and
+ * the tail with a single `…` between them. Returns `s` unchanged when it fits.
+ * The odd leftover cell biases to the tail (the more distinguishing end of a
+ * branch name). Pure; operates on display codepoints like `truncate`.
+ */
+export function truncateMiddle(s: string, n: number): string {
+  const a = [...s];
+  if (a.length <= n) return s;
+  const budget = Math.max(0, n - 1); // room for head+tail once the … is placed
+  const tail = Math.ceil(budget / 2);
+  const head = budget - tail;
+  return a.slice(0, head).join("") + "…" + a.slice(a.length - tail).join("");
+}
+
+// Orchestrator branches follow `dev-<type>-<description>`. Strip the boilerplate
+// `dev-<type>-` head (e.g. `dev-chore-`) only when a non-empty description follows.
+const BRANCH_PREFIX_RE = /^dev-[^-]+-(?=.)/;
+
+/** Drop a leading `dev-<type>-` prefix from a branch; pass anything else through. Pure. */
+export function stripBranchPrefix(branch: string): string {
+  return branch.replace(BRANCH_PREFIX_RE, "");
+}
+
+/**
+ * Fit a session label into exactly `width` display cells for the SESSION column.
+ * Convention is `<key>--<branch>` (e.g. `bp#712--dev-chore-enhance-spec-721`).
+ * Splits on the FIRST `--`: the key is a protected anchor (never middle-cut), the
+ * `--` renders as a 2-cell gap so the key pops, and the branch is stripped of its
+ * `dev-<type>-` prefix then middle-truncated to the remaining budget. A label with
+ * no `--` falls back to plain whole-string middle-truncation (no key/gap, no
+ * prefix strip). If the key alone overflows the field it is end-truncated so the
+ * line never exceeds `width`. Always right-pads to exactly `width`. Pure; render
+ * only — the underlying label string is unchanged.
+ */
+export function fitSessionLabel(label: string, width: number): string {
+  const sep = label.indexOf("--");
+  if (sep === -1) return fit(truncateMiddle(label, width), width);
+  const key = label.slice(0, sep);
+  const branch = stripBranchPrefix(label.slice(sep + 2));
+  const gap = "  ";
+  const budget = width - [...key].length - gap.length;
+  if (budget < 1) return fit(key, width); // key (+overflow) eats the whole field
+  return (key + gap + truncateMiddle(branch, budget)).padEnd(width);
+}
+
+/**
  * The STATE-column text for a row's state. Pure. `unknown` is the first-frame
  * placeholder — only one frame seen, not enough to classify yet.
  */
@@ -85,7 +131,8 @@ export function stateText(s: Row["state"], timer: string | null, fresh = false):
  */
 export function formatHeader(h: { session: string; count: number; busy: number; waiting: number }, cols: number): string {
   const tally = `${h.count} · ${h.busy} busy${h.waiting ? `, ${h.waiting} waiting` : ""}`;
-  return `\x1b[1m  ${truncate(`${h.session}  (${tally})`, cols - 2)}\x1b[0m`;
+  const name = fitSessionLabel(h.session, SESS_W).trimEnd();
+  return `\x1b[1m  ${truncate(`${name}  (${tally})`, cols - 2)}\x1b[0m`;
 }
 
 /**
@@ -122,7 +169,7 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   const you = r.isSelf ? " (you)" : "";
   const name = grouped
     ? `  ${marker}${fit("w" + r.windowIndex, SESS_W - 2)}`
-    : `${marker}${fit(r.label, SESS_W)}`;
+    : `${marker}${fitSessionLabel(r.label, SESS_W)}`;
   const line = truncate(`${name} ${fit(state, STATE_W)} ${fit(r.ver, VER_W)} ${r.title}${you}`, cols);
   if (selected) return `\x1b[1;36m${line}\x1b[0m`;
   if (r.state === "waiting") return `\x1b[1;33m${line}\x1b[0m`; // bold yellow — needs you

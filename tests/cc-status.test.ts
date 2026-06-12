@@ -2,7 +2,17 @@
 // These never touch tmux or real Claude sessions — they exercise string logic.
 
 import { expect, test } from "bun:test";
-import { buildDisplay, buildRows, formatHeader, formatRow, renderFrame, type Row } from "../bin/cc-status.ts";
+import {
+  buildDisplay,
+  buildRows,
+  formatHeader,
+  formatRow,
+  renderFrame,
+  truncateMiddle,
+  stripBranchPrefix,
+  fitSessionLabel,
+  type Row,
+} from "../bin/cc-status.ts";
 import type { Pane } from "../src/claude-tmux.ts";
 
 const row = (over: Partial<Row> = {}): Row => ({
@@ -186,4 +196,86 @@ test("buildRows: a first-seen pane is the unknown placeholder", () => {
   const cur = new Map([["%1", "just a quiet prompt"]]);
   const rows = buildRows(panes, new Map(), cur, "");
   expect(rows[0].state).toBe("unknown");
+});
+
+test("truncateMiddle: returns the string whole when it fits", () => {
+  expect(truncateMiddle("short", 10)).toBe("short");
+  expect(truncateMiddle("exactfit12", 10)).toBe("exactfit12");
+});
+
+test("truncateMiddle: cuts the middle, keeping head and tail, exact width", () => {
+  const out = truncateMiddle("enhance-spec-721", 12);
+  expect([...out].length).toBe(12);
+  expect(out).toContain("…");
+  expect(out.startsWith("enha")).toBe(true); // head preserved
+  expect(out.endsWith("-721")).toBe(true); // distinguishing tail preserved
+});
+
+test("truncateMiddle: odd leftover budget biases the extra cell to the tail", () => {
+  // width 8 → 7 visible chars + "…"; tail gets ceil(7/2)=4, head gets 3
+  const out = truncateMiddle("abcdefghij", 8);
+  expect([...out].length).toBe(8);
+  expect(out).toBe("abc…ghij");
+});
+
+test("stripBranchPrefix: drops a leading dev-<type>- prefix", () => {
+  expect(stripBranchPrefix("dev-chore-enhance-spec-721")).toBe("enhance-spec-721");
+  expect(stripBranchPrefix("dev-feat-x")).toBe("x");
+});
+
+test("stripBranchPrefix: leaves non-matching branches untouched", () => {
+  expect(stripBranchPrefix("enhance-spec-721")).toBe("enhance-spec-721"); // no dev- head
+  expect(stripBranchPrefix("dev-chore")).toBe("dev-chore"); // nothing after the type
+  expect(stripBranchPrefix("dev-chore-")).toBe("dev-chore-"); // empty rest
+});
+
+test("fitSessionLabel: protects the key, gaps the --, strips dev-<type>-", () => {
+  const out = fitSessionLabel("bp#712--dev-chore-enhance-spec-721", 30);
+  expect([...out].length).toBe(30); // padded to exact width
+  expect(out.startsWith("bp#712  ")).toBe(true); // key intact + 2-cell gap (no literal --)
+  expect(out).toContain("enhance-spec-721"); // stripped branch fits whole here
+  expect(out).not.toContain("dev-chore");
+  expect(out).not.toContain("--");
+});
+
+test("fitSessionLabel: middle-truncates a branch that is still too long", () => {
+  const out = fitSessionLabel("bp#712--dev-chore-enhance-the-spec-number-721", 30);
+  expect([...out].length).toBe(30);
+  expect(out.startsWith("bp#712  ")).toBe(true);
+  expect(out).toContain("…");
+  expect(out.trimEnd().endsWith("721")).toBe(true); // distinguishing tail survives
+});
+
+test("fitSessionLabel: off-convention name (no --) is whole-string middle-truncated", () => {
+  expect(fitSessionLabel("betterprompt-next", 30).trimEnd()).toBe("betterprompt-next"); // fits, untouched
+  const longOut = fitSessionLabel("betterprompt-next-taskmaster-ui-app", 30);
+  expect([...longOut].length).toBe(30);
+  expect(longOut).toContain("…");
+  expect(longOut).not.toContain("  "); // no key/gap treatment on the fallback path
+});
+
+test("fitSessionLabel: a key longer than the field is end-truncated, no overflow", () => {
+  const out = fitSessionLabel("verylongaliasname#999999--feat-x", 12);
+  expect([...out].length).toBe(12);
+  expect(out).toContain("…"); // key itself had to be cut
+});
+
+test("fitSessionLabel: splits on the first -- only", () => {
+  const out = fitSessionLabel("bp#5--dev-chore-a--b", 30);
+  expect(out.startsWith("bp#5  ")).toBe(true);
+  expect(out).toContain("a--b"); // everything after the first -- is the branch
+});
+
+test("formatRow: a flat convention label shows the gapped key and stripped branch", () => {
+  const line = formatRow(row({ session: "bp#712--dev-chore-enhance-spec-721", label: "bp#712--dev-chore-enhance-spec-721" }), false, 80);
+  expect(line).toContain("bp#712  enhance-spec-721");
+  expect(line).not.toContain("dev-chore");
+  expect(line).not.toContain("--");
+});
+
+test("formatHeader: the session name is key-protected and branch-stripped", () => {
+  const line = formatHeader({ session: "bp#712--dev-chore-enhance-spec-721", count: 2, busy: 1, waiting: 0 }, 80);
+  expect(line).toContain("bp#712  enhance-spec-721");
+  expect(line).toContain("(2 · 1 busy)"); // tally still appended
+  expect(line).not.toContain("dev-chore");
 });
