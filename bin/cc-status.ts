@@ -7,6 +7,8 @@ import {
   ccPaste,
   claudePanes,
   classifyState,
+  ensurePreviewKeytable,
+  livePreview,
   type Pane,
   requireTmux,
   selfPane,
@@ -151,7 +153,8 @@ const HELP = `cc-status — live monitor + control center for Claude tmux sessio
 
 In the monitor:
   ↑/↓ or k/j   move the selection
-  Enter        switch the tmux client to the selected session
+  Enter        open a live read-only preview popup of the selected pane (q/Esc to close)
+  g            switch the tmux client to the selected pane
   m            compose a message to it (Enter = newline, Ctrl-D = send, Esc = cancel)
   q / Ctrl-C   quit
 
@@ -201,7 +204,7 @@ function footer(): string[] {
     return [`${t?.label ?? state.targetPane} is busy — send anyway? (y / n)`];
   }
   const busy = state.rows.filter((r) => r.busy).length;
-  const help = `${state.rows.length} sessions · ${busy} busy · ↑↓ select · Enter jump · m message · q quit`;
+  const help = `${state.rows.length} sessions · ${busy} busy · ↑↓ select · Enter preview · g go · m message · q quit`;
   return [state.flash || help];
 }
 
@@ -249,6 +252,33 @@ async function jump(): Promise<void> {
   await tmux(["switch-client", "-t", row.session]);
 }
 
+async function preview(): Promise<void> {
+  const row = state.rows.find((r) => r.paneId === state.cursorPane);
+  if (!row) return;
+  if (!process.env.TMUX) {
+    state.flash = "not inside tmux — can't preview";
+    render();
+    return;
+  }
+  // Pause the data tick so we don't repaint underneath the popup.
+  if (timer) {
+    clearInterval(timer);
+    timer = null;
+  }
+  const stateLabel = row.busy ? `● busy${row.timer ? " " + row.timer : ""}` : "○ idle";
+  await livePreview({
+    session: row.session,
+    windowIndex: row.windowIndex,
+    paneId: row.paneId,
+    label: row.label,
+    state: stateLabel,
+    pid: process.pid,
+  });
+  // Resume the tick and repaint (the popup left the screen needing a redraw).
+  timer = setInterval(() => void refresh().catch(() => {}), state.intervalMs);
+  render();
+}
+
 async function send(): Promise<void> {
   const dest = state.targetPane;
   state.mode = "list";
@@ -292,6 +322,8 @@ function onKey(str: string | undefined, key: { name?: string; ctrl?: boolean; me
         moveCursor(1);
         break;
       case "return":
+        return void preview();
+      case "g":
         return void jump();
       case "m":
         if (state.rows.length) {
@@ -351,6 +383,7 @@ async function main(): Promise<void> {
   parseArgs();
   state.selfPane = await selfPane();
   setup();
+  await ensurePreviewKeytable();
   await refresh();
   timer = setInterval(() => void refresh().catch(() => {}), state.intervalMs);
 }
