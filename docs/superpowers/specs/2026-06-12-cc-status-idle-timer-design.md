@@ -25,8 +25,9 @@ start time for panes that were already idle when the monitor launched.
 - **Display** (option C — hide-until-threshold, then precise):
   - `< 10s` idle → plain `○ idle`, no number (keeps the common "just finished"
     rows clean).
-  - `≥ 10s` idle → `○ idle <elapsed>` with the same precise format as busy
-    (`14s`, `6m 41s`, `2h 3m`).
+  - `≥ 10s` idle → `○ idle <elapsed>` (`14s`, `6m 41s`, `2h 3m`). Seconds are
+    dropped once past 10 minutes (`12m`, `59m`) — at that scale they're just
+    churn; busy keeps its own precise string.
 - Leaving idle (→ busy / waiting / pane gone) clears the start time. A later
   return to idle starts a fresh count.
 - Unresolvable seed and no witnessed transition yet → stay plain `○ idle`, no
@@ -81,7 +82,8 @@ lives in `refresh()`, never in the per-frame `classifyState`.
 - `newestTranscriptMtime(cwd): Promise<number | null>` — newest `*.jsonl` mtime
   (epoch ms) in that dir, or `null` if the dir is absent/empty. The only disk
   read introduced.
-- `formatElapsed(ms): string` — `"14s"` / `"6m 41s"` / `"2h 3m"`. Pure.
+- `formatElapsed(ms): string` — `"14s"` / `"6m 41s"` / `"12m"` / `"2h 3m"`;
+  seconds dropped past 10 minutes. Pure.
 
 ### Monitor state (`bin/cc-status.ts`)
 

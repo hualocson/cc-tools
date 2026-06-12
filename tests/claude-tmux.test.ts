@@ -263,13 +263,16 @@ test("a grouped session's select-window does not move the original (invariant #2
   expect(after).toBe(before); // original is unmoved — the core safety claim
 });
 
-test("formatElapsed buckets: seconds, minutes+seconds, hours+minutes", () => {
+test("formatElapsed buckets: seconds, minutes(+seconds under 10m), hours+minutes", () => {
   expect(formatElapsed(0)).toBe("0s");
   expect(formatElapsed(14_000)).toBe("14s");
   expect(formatElapsed(59_000)).toBe("59s");
   expect(formatElapsed(60_000)).toBe("1m 0s");
-  expect(formatElapsed(401_000)).toBe("6m 41s");
-  expect(formatElapsed(3_599_000)).toBe("59m 59s");
+  expect(formatElapsed(401_000)).toBe("6m 41s"); // < 10m → seconds shown
+  expect(formatElapsed(599_000)).toBe("9m 59s"); // just under 10m → seconds shown
+  expect(formatElapsed(600_000)).toBe("10m"); // 10m → seconds dropped
+  expect(formatElapsed(641_000)).toBe("10m"); // 10m 41s → seconds dropped
+  expect(formatElapsed(3_599_000)).toBe("59m"); // seconds dropped past 10m
   expect(formatElapsed(3_600_000)).toBe("1h 0m");
   expect(formatElapsed(7_380_000)).toBe("2h 3m");
 });

@@ -199,14 +199,15 @@ export async function newestTranscriptMtime(cwd: string): Promise<number | null>
 }
 
 /**
- * Human elapsed time from milliseconds: "14s", "6m 41s", "2h 3m". Seconds are
- * dropped once past an hour (idle time at that scale doesn't need them). Pure.
+ * Human elapsed time from milliseconds: "14s", "6m 41s", "12m", "2h 3m". Seconds
+ * are dropped once past 10 minutes (at that scale they're just churn). Pure.
  */
 export function formatElapsed(ms: number): string {
   const s = Math.floor(Math.max(0, ms) / 1000);
   if (s < 60) return `${s}s`;
   const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ${s % 60}s`;
+  if (m < 10) return `${m}m ${s % 60}s`;
+  if (m < 60) return `${m}m`;
   const h = Math.floor(m / 60);
   return `${h}h ${m % 60}m`;
 }
