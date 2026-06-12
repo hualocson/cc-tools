@@ -6,6 +6,9 @@
 // Functions return data and throw CcError for user-facing failures; the calling
 // tool catches CcError and prints "<prog>: <message>".
 
+import { homedir } from "node:os";
+import { join } from "node:path";
+
 export interface Pane {
   session: string;
   paneId: string;
@@ -152,6 +155,15 @@ export function classifyState(prev: string, cur: string): { state: "busy" | "wai
   if (isWaitingPrompt(cur)) return { state: "waiting", timer };
   if (prev !== cur) return { state: "busy", timer };
   return { state: "idle", timer };
+}
+
+/**
+ * The Claude Code transcript directory for a working directory. Claude encodes
+ * the cwd into the project-dir name by replacing every "/" AND "." with "-"
+ * (e.g. /Users/son/.worktrees/bp/712 → -Users-son--worktrees-bp-712). Pure.
+ */
+export function transcriptDir(cwd: string): string {
+  return join(homedir(), ".claude", "projects", cwd.replace(/[/.]/g, "-"));
 }
 
 /**

@@ -2,7 +2,9 @@
 // Creates throwaway tmux sessions (named cctest-*) and tears them down after.
 
 import { afterAll, expect, test } from "bun:test";
-import { capturePane, ccPaste, classifyState, formatElapsed, isClaudeCmd, isWaitingPrompt, paneIsIdle, resolveTarget, tmux, claudePanes, selfPane, ambiguousSessionError, previewPopupArgs, type Pane } from "../src/claude-tmux.ts";
+import { capturePane, ccPaste, classifyState, formatElapsed, isClaudeCmd, isWaitingPrompt, paneIsIdle, resolveTarget, tmux, claudePanes, selfPane, ambiguousSessionError, previewPopupArgs, transcriptDir, type Pane } from "../src/claude-tmux.ts";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { buildRows, formatRow, stateText, type Row } from "../bin/cc-status.ts";
 
 const S = `cctest-${process.pid}`;
@@ -269,5 +271,15 @@ test("formatElapsed buckets: seconds, minutes+seconds, hours+minutes", () => {
   expect(formatElapsed(3_599_000)).toBe("59m 59s");
   expect(formatElapsed(3_600_000)).toBe("1h 0m");
   expect(formatElapsed(7_380_000)).toBe("2h 3m");
+});
+
+test("transcriptDir encodes cwd: both / and . become -", () => {
+  const base = join(homedir(), ".claude", "projects");
+  expect(transcriptDir("/Users/son/workspace/cc-tools")).toBe(
+    join(base, "-Users-son-workspace-cc-tools"),
+  );
+  expect(transcriptDir("/Users/son/.worktrees/bp/712")).toBe(
+    join(base, "-Users-son--worktrees-bp-712"),
+  );
 });
 
