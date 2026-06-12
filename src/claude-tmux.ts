@@ -230,15 +230,17 @@ const TRANSCRIPT_NAMED_KEYS = [
  * Every key forwarded to the watched pane in transcript mode. Printable ASCII
  * from `!` (0x21) — space is covered by the `Space` named key to avoid
  * whitespace-in-argv issues — minus the two tmux command-meta chars ";" and "\"
- * that can't be cleanly sent from a binding, the named navigation keys, and Ctrl
- * combos C-a..C-z except the aliases of already-named keys (C-h=BSpace,
- * C-i=Tab, C-m=Enter). Pure.
+ * that can't be cleanly sent from a binding, and minus "q" (reserved: it is
+ * Claude's own transcript-exit key, so it doubles as our mode-exit — see
+ * transcriptKeytableBindings). Plus the named navigation keys and Ctrl combos
+ * C-a..C-z except the aliases of already-named keys (C-h=BSpace, C-i=Tab,
+ * C-m=Enter). Pure.
  */
 export function transcriptForwardKeys(): string[] {
   const printable: string[] = [];
   for (let c = 0x21; c <= 0x7e; c++) {
     const ch = String.fromCharCode(c);
-    if (ch === ";" || ch === "\\") continue;
+    if (ch === ";" || ch === "\\" || ch === "q") continue;
     printable.push(ch);
   }
   const ctrlSkip = new Set(["h", "i", "m"]);
@@ -252,10 +254,13 @@ export function transcriptForwardKeys(): string[] {
 
 /**
  * The `tmux(...)` argv arrays that build transcript mode: the `o` enter-toggle in
- * the watch table, the `Esc` exit-toggle in the transcript table, and a send-keys
- * binding per forwarded key. Both toggles send Ctrl+O (Claude's transcript toggle,
- * shared with the watched user) and flip the session `key-table` option so the mode
- * persists. Pure — no tmux call here, so it is unit-testable like previewPopupArgs.
+ * the watch table, two exit bindings in the transcript table, and a send-keys
+ * binding per forwarded key. Exits return the popup to the read-only watch table
+ * AND leave Claude's transcript — they must stay in sync, or the popup would keep
+ * forwarding into Claude's normal prompt:
+ *   - `q` forwards `q` (Claude's own transcript-exit key) then flips to watch.
+ *   - `Esc` sends Ctrl+O (Claude's transcript toggle, opened by `o`) then flips.
+ * `set-option key-table` makes the mode persist. Pure — unit-testable.
  */
 export function transcriptKeytableBindings(): string[][] {
   const forward = transcriptForwardKeys().map(
@@ -264,6 +269,7 @@ export function transcriptKeytableBindings(): string[][] {
   return [
     ["bind-key", "-T", WATCH_TABLE, "o", "send-keys", "C-o", SEQ, "set-option", "key-table", TRANSCRIPT_TABLE],
     ["bind-key", "-T", TRANSCRIPT_TABLE, "Escape", "send-keys", "C-o", SEQ, "set-option", "key-table", WATCH_TABLE],
+    ["bind-key", "-T", TRANSCRIPT_TABLE, "q", "send-keys", "q", SEQ, "set-option", "key-table", WATCH_TABLE],
     ...forward,
   ];
 }

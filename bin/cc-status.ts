@@ -209,7 +209,7 @@ const HELP = `cc-status — live monitor + control center for Claude tmux sessio
 In the monitor:
   ↑/↓ or k/j   move the selection
   Enter        open a live read-only preview popup of the selected pane (q/Esc to close)
-               in the popup: o = open Claude's transcript (j/k scroll, / search) · Esc = back
+               in the popup: o = open Claude's transcript (j/k scroll, / search) · q/Esc = back
   g            switch the tmux client to the selected pane
   m            compose a message to it (Enter = newline, Ctrl-D = send, Esc = cancel)
   q / Ctrl-C   quit
