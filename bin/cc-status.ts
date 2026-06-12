@@ -186,7 +186,7 @@ export function buildRows(
         state = "unknown";
         timer = null;
       } else {
-        const r = classifyState(prevScreens.get(p.paneId) ?? cur, cur);
+        const r = classifyState(prevScreens.get(p.paneId)!, cur);
         state = r.state;
         timer = r.timer;
       }
