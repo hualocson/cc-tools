@@ -150,6 +150,19 @@ export function classifyState(prev: string, cur: string): { busy: boolean; timer
 }
 
 /**
+ * Is the captured screen a blocking prompt awaiting a user choice (a permission
+ * request, plan approval, tool confirmation, or AskUserQuestion menu)? Layered:
+ * the structural numbered-menu cursor ("❯ 1. Yes") is primary; a couple of known
+ * phrases are a backstop for prompts that don't use the menu shape. Pure.
+ * Note: capture-pane -p captures only the visible screen, not scrollback, so a
+ * menu scrolled out of view won't match. A false positive only skips a send /
+ * mislabels a row — the same safe direction as the existing "busy" bias.
+ */
+export function isWaitingPrompt(capture: string): boolean {
+  return /❯\s+\d+\.\s/.test(capture) || /Do you want to proceed|Would you like to proceed/.test(capture);
+}
+
+/**
  * Is the Claude in <target> idle (at its prompt), not mid-response?
  * Primary signal: the live working line (a parenthesised elapsed timer like
  * "(53s · " / "(6m 41s · ", or the "esc to interrupt" hint) shows only while

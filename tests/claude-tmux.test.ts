@@ -2,7 +2,7 @@
 // Creates throwaway tmux sessions (named cctest-*) and tears them down after.
 
 import { afterAll, expect, test } from "bun:test";
-import { capturePane, ccPaste, classifyState, isClaudeCmd, paneIsIdle, resolveTarget, tmux, claudePanes, selfPane, ambiguousSessionError, previewPopupArgs, type Pane } from "../src/claude-tmux.ts";
+import { capturePane, ccPaste, classifyState, isClaudeCmd, isWaitingPrompt, paneIsIdle, resolveTarget, tmux, claudePanes, selfPane, ambiguousSessionError, previewPopupArgs, type Pane } from "../src/claude-tmux.ts";
 
 const S = `cctest-${process.pid}`;
 const created = new Set<string>();
@@ -98,6 +98,23 @@ test("classifyState: identical quiet frames are idle", () => {
 
 test("classifyState: a changed frame is busy", () => {
   expect(classifyState("frame a", "frame b").busy).toBe(true);
+});
+
+test("isWaitingPrompt: numbered menu cursor is waiting", () => {
+  expect(isWaitingPrompt("Some output\n❯ 1. Yes\n  2. No, tell Claude (esc)\n")).toBe(true);
+});
+
+test("isWaitingPrompt: known proceed phrase is waiting", () => {
+  expect(isWaitingPrompt("Do you want to proceed?")).toBe(true);
+  expect(isWaitingPrompt("Would you like to proceed?")).toBe(true);
+});
+
+test("isWaitingPrompt: a plain prompt is not waiting", () => {
+  expect(isWaitingPrompt("> just an empty prompt\n")).toBe(false);
+});
+
+test("isWaitingPrompt: a generating screen is not waiting", () => {
+  expect(isWaitingPrompt("✻ Thinking… (53s · esc to interrupt)")).toBe(false);
 });
 
 const fakePane = (over: Partial<Pane> = {}): Pane => ({
