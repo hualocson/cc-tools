@@ -36,6 +36,7 @@ export interface Row {
 const SESS_W = 30;
 const STATE_W = 24;
 const VER_W = 8;
+const IDLE_TIMER_THRESHOLD_MS = 10_000; // below this, an idle row shows no number
 
 /** Truncate to `n` display cells, marking the cut with an ellipsis. */
 function truncate(s: string, n: number): string {
@@ -62,7 +63,7 @@ export function stateText(s: Row["state"], timer: string | null): string {
     case "unknown":
       return "· …";
     default:
-      return "○ idle";
+      return `○ idle${timer ? " " + timer : ""}`;
   }
 }
 
@@ -207,6 +208,49 @@ export function buildRows(
         a.session.localeCompare(b.session) ||
         a.windowIndex.localeCompare(b.windowIndex, undefined, { numeric: true }),
     );
+}
+
+/**
+ * Update the cross-tick idle clock in place. For each idle pane with no recorded
+ * start: a witnessed transition (prev was busy/waiting) starts at `now`; an
+ * already-idle pane (never seen working) seeds from `mtimeOf(cwd)` ONLY when its
+ * cwd holds exactly one live Claude (else newest-mtime can't disambiguate, so we
+ * wait for a witnessed transition). Leaving idle clears the entry; vanished panes
+ * are forgotten. Pure given the injected `mtimeOf` resolver — no disk here.
+ */
+export function trackIdle(
+  rows: Row[],
+  paneCwd: Map<string, string>,
+  prevState: Map<string, Row["state"]>,
+  idleSince: Map<string, number>,
+  now: number,
+  mtimeOf: (cwd: string) => number | null,
+): void {
+  const cwdCount = new Map<string, number>();
+  for (const cwd of paneCwd.values()) cwdCount.set(cwd, (cwdCount.get(cwd) ?? 0) + 1);
+
+  const live = new Set<string>();
+  for (const r of rows) {
+    live.add(r.paneId);
+    if (r.state === "idle") {
+      if (!idleSince.has(r.paneId)) {
+        const prev = prevState.get(r.paneId);
+        const cwd = paneCwd.get(r.paneId) ?? "";
+        if (prev === "busy" || prev === "waiting") {
+          idleSince.set(r.paneId, now); // witnessed transition — exact
+        } else if ((cwdCount.get(cwd) ?? 0) === 1) {
+          const m = mtimeOf(cwd); // already idle, unique cwd → seed from transcript
+          if (m !== null) idleSince.set(r.paneId, m);
+        }
+        // shared-cwd already-idle: leave unseeded until a witnessed transition
+      }
+    } else {
+      idleSince.delete(r.paneId);
+    }
+    prevState.set(r.paneId, r.state);
+  }
+  for (const id of [...prevState.keys()]) if (!live.has(id)) prevState.delete(id);
+  for (const id of [...idleSince.keys()]) if (!live.has(id)) idleSince.delete(id);
 }
 
 // ───────────────────────── interactive loop (untested) ─────────────────────────
