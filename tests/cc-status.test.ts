@@ -2,7 +2,7 @@
 // These never touch tmux or real Claude sessions — they exercise string logic.
 
 import { expect, test } from "bun:test";
-import { buildRows, formatRow, renderFrame, type Row } from "../bin/cc-status.ts";
+import { buildDisplay, buildRows, formatRow, renderFrame, type Row } from "../bin/cc-status.ts";
 import type { Pane } from "../src/claude-tmux.ts";
 
 const row = (over: Partial<Row> = {}): Row => ({
@@ -103,6 +103,36 @@ test("buildRows: duplicate sessions get a ⟨w⟩ label and sort by window", () 
   const cur = new Map([["%1", "q"], ["%2", "q"], ["%9", "q"]]);
   const rows = buildRows(panes, cur, cur, "");
   expect(rows.map((r) => r.label)).toEqual(["bp#710 ⟨w1⟩", "bp#710 ⟨w2⟩", "solo"]);
+});
+
+test("buildDisplay: singletons produce no headers", () => {
+  const rows = [row({ session: "a", paneId: "%1", label: "a" }), row({ session: "b", paneId: "%2", label: "b" })];
+  const d = buildDisplay(rows);
+  expect(d.every((x) => x.kind === "row")).toBe(true);
+  expect(d.length).toBe(2);
+});
+
+test("buildDisplay: a multi-pane session gets a header then grouped children", () => {
+  const rows = [
+    row({ session: "bp#710", paneId: "%1", windowIndex: "1", busy: false }),
+    row({ session: "bp#710", paneId: "%2", windowIndex: "2", busy: true }),
+  ];
+  const d = buildDisplay(rows);
+  expect(d[0]).toEqual({ kind: "header", session: "bp#710", count: 2, busy: 1 });
+  expect(d[1]).toMatchObject({ kind: "row", grouped: true });
+  expect(d[2]).toMatchObject({ kind: "row", grouped: true });
+  expect((d[1] as { row: Row }).row.paneId).toBe("%1"); // window order preserved
+});
+
+test("buildDisplay: mixes a singleton and a group in order", () => {
+  const rows = [
+    row({ session: "alpha", paneId: "%9", label: "alpha" }),
+    row({ session: "bp#710", paneId: "%1", windowIndex: "1" }),
+    row({ session: "bp#710", paneId: "%2", windowIndex: "2" }),
+  ];
+  const d = buildDisplay(rows);
+  expect(d.map((x) => x.kind)).toEqual(["row", "header", "row", "row"]);
+  expect((d[0] as { grouped: boolean }).grouped).toBe(false);
 });
 
 test("buildRows: keyword in the capture marks the row busy", () => {

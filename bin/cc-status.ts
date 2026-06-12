@@ -67,6 +67,39 @@ export function formatRow(r: Row, selected: boolean, cols: number): string {
   return selected ? `\x1b[1;36m${line}\x1b[0m` : line;
 }
 
+export type DisplayLine =
+  | { kind: "header"; session: string; count: number; busy: number }
+  | { kind: "row"; row: Row; grouped: boolean };
+
+/**
+ * Interleave session-group headers into the (already session→window sorted) rows.
+ * A session with one Claude stays a single flat row; a session with several gets
+ * a header followed by its rows as grouped children. Pure — display only; the
+ * selectable Row[] is unchanged, so headers never affect navigation.
+ */
+export function buildDisplay(rows: Row[]): DisplayLine[] {
+  const out: DisplayLine[] = [];
+  let i = 0;
+  while (i < rows.length) {
+    let j = i;
+    while (j < rows.length && rows[j].session === rows[i].session) j++;
+    const group = rows.slice(i, j);
+    if (group.length === 1) {
+      out.push({ kind: "row", row: group[0], grouped: false });
+    } else {
+      out.push({
+        kind: "header",
+        session: group[0].session,
+        count: group.length,
+        busy: group.filter((r) => r.busy).length,
+      });
+      for (const r of group) out.push({ kind: "row", row: r, grouped: true });
+    }
+    i = j;
+  }
+  return out;
+}
+
 const HEADER = `  ${"SESSION".padEnd(SESS_W)} ${"STATE".padEnd(STATE_W)} ${"VER".padEnd(VER_W)} TITLE`;
 
 /**
