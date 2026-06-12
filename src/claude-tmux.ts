@@ -8,6 +8,7 @@
 
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { readdir, stat } from "node:fs/promises";
 
 export interface Pane {
   session: string;
@@ -164,6 +165,37 @@ export function classifyState(prev: string, cur: string): { state: "busy" | "wai
  */
 export function transcriptDir(cwd: string): string {
   return join(homedir(), ".claude", "projects", cwd.replace(/[/.]/g, "-"));
+}
+
+/**
+ * Newest *.jsonl mtime (epoch ms) in a directory, or null if the directory is
+ * absent/empty or holds no transcripts. The live session's transcript is the one
+ * currently being written, so it has the newest mtime. The only disk read this
+ * feature introduces. Split from cwd encoding so the scan is unit-testable.
+ */
+export async function newestJsonlMtime(dir: string): Promise<number | null> {
+  let names: string[];
+  try {
+    names = await readdir(dir);
+  } catch {
+    return null; // dir absent (fresh session, never written)
+  }
+  let newest: number | null = null;
+  for (const name of names) {
+    if (!name.endsWith(".jsonl")) continue;
+    try {
+      const { mtimeMs } = await stat(join(dir, name));
+      if (newest === null || mtimeMs > newest) newest = mtimeMs;
+    } catch {
+      // file vanished between readdir and stat — skip it
+    }
+  }
+  return newest;
+}
+
+/** Newest transcript mtime for a working directory; see newestJsonlMtime. */
+export async function newestTranscriptMtime(cwd: string): Promise<number | null> {
+  return newestJsonlMtime(transcriptDir(cwd));
 }
 
 /**

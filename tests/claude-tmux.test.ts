@@ -2,9 +2,10 @@
 // Creates throwaway tmux sessions (named cctest-*) and tears them down after.
 
 import { afterAll, expect, test } from "bun:test";
-import { capturePane, ccPaste, classifyState, formatElapsed, isClaudeCmd, isWaitingPrompt, paneIsIdle, resolveTarget, tmux, claudePanes, selfPane, ambiguousSessionError, previewPopupArgs, transcriptDir, type Pane } from "../src/claude-tmux.ts";
-import { homedir } from "node:os";
+import { capturePane, ccPaste, classifyState, formatElapsed, isClaudeCmd, isWaitingPrompt, newestJsonlMtime, paneIsIdle, resolveTarget, tmux, claudePanes, selfPane, ambiguousSessionError, previewPopupArgs, transcriptDir, type Pane } from "../src/claude-tmux.ts";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
 import { buildRows, formatRow, stateText, type Row } from "../bin/cc-status.ts";
 
 const S = `cctest-${process.pid}`;
@@ -283,3 +284,18 @@ test("transcriptDir encodes cwd: both / and . become -", () => {
   );
 });
 
+test("newestJsonlMtime returns newest .jsonl mtime, ignores non-jsonl, null when absent", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ccstat-"));
+  try {
+    writeFileSync(join(dir, "old.jsonl"), "");
+    writeFileSync(join(dir, "new.jsonl"), "");
+    writeFileSync(join(dir, "newer.txt"), ""); // not a transcript — must be ignored
+    utimesSync(join(dir, "old.jsonl"), new Date(1_000_000), new Date(1_000_000));
+    utimesSync(join(dir, "new.jsonl"), new Date(2_000_000), new Date(2_000_000));
+    utimesSync(join(dir, "newer.txt"), new Date(9_000_000), new Date(9_000_000));
+    expect(await newestJsonlMtime(dir)).toBe(2_000_000); // mtimeMs of new.jsonl
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  expect(await newestJsonlMtime(join(dir, "does-not-exist"))).toBe(null);
+});
