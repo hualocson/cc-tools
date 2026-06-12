@@ -50,13 +50,21 @@ function fit(s: string, n: number): string {
   return a.length > n ? a.slice(0, n - 1).join("") + "…" : s.padEnd(n);
 }
 
-/** Render one table row, truncated to the terminal width. Pure. */
+/**
+ * Render one table row, truncated to the terminal width. Pure. The selected row
+ * is wrapped in bold-cyan (`\x1b[1;36m … \x1b[0m`); the reset lands before the
+ * row's clear-to-EOL in renderFrame, so the colour never bleeds into the next
+ * line. Truncation happens on the plain text, before the (zero-width) SGR codes.
+ */
 export function formatRow(r: Row, selected: boolean, cols: number): string {
   const marker = selected ? "▸ " : "  ";
   const state = r.busy ? `● busy${r.timer ? " " + r.timer : ""}` : "○ idle";
   const you = r.isSelf ? " (you)" : "";
-  const line = `${marker}${fit(r.label, SESS_W)} ${fit(state, STATE_W)} ${fit(r.ver, VER_W)} ${r.title}${you}`;
-  return truncate(line, cols);
+  const line = truncate(
+    `${marker}${fit(r.label, SESS_W)} ${fit(state, STATE_W)} ${fit(r.ver, VER_W)} ${r.title}${you}`,
+    cols,
+  );
+  return selected ? `\x1b[1;36m${line}\x1b[0m` : line;
 }
 
 const HEADER = `  ${"SESSION".padEnd(SESS_W)} ${"STATE".padEnd(STATE_W)} ${"VER".padEnd(VER_W)} TITLE`;

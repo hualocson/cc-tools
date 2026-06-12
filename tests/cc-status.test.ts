@@ -18,11 +18,19 @@ const row = (over: Partial<Row> = {}): Row => ({
   ...over,
 });
 
-test("formatRow: selected row is marked, idle shows the idle glyph", () => {
+test("formatRow: selected row is bold-cyan, marked, and resets at the end", () => {
   const line = formatRow(row(), true, 80);
-  expect(line.startsWith("▸ ")).toBe(true);
+  expect(line).toContain("\x1b[1;36m"); // bold + cyan
+  expect(line).toContain("▸ ");
+  expect(line.endsWith("\x1b[0m")).toBe(true); // reset before the row's clear-to-EOL
   expect(line).toContain("○ idle");
   expect(line).toContain("bp#710");
+});
+
+test("formatRow: an unselected row carries no color codes", () => {
+  const line = formatRow(row(), false, 80);
+  expect(line.startsWith("  ")).toBe(true);
+  expect(line).not.toContain("\x1b[");
 });
 
 test("formatRow: a busy row shows the timer", () => {
