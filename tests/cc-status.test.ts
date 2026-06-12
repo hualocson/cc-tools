@@ -265,3 +265,10 @@ test("fitSessionLabel: splits on the first -- only", () => {
   expect(out.startsWith("bp#5  ")).toBe(true);
   expect(out).toContain("a--b"); // everything after the first -- is the branch
 });
+
+test("formatRow: a flat convention label shows the gapped key and stripped branch", () => {
+  const line = formatRow(row({ session: "bp#712--dev-chore-enhance-spec-721", label: "bp#712--dev-chore-enhance-spec-721" }), false, 80);
+  expect(line).toContain("bp#712  enhance-spec-721");
+  expect(line).not.toContain("dev-chore");
+  expect(line).not.toContain("--");
+});

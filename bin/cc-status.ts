@@ -168,7 +168,7 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   const you = r.isSelf ? " (you)" : "";
   const name = grouped
     ? `  ${marker}${fit("w" + r.windowIndex, SESS_W - 2)}`
-    : `${marker}${fit(r.label, SESS_W)}`;
+    : `${marker}${fitSessionLabel(r.label, SESS_W)}`;
   const line = truncate(`${name} ${fit(state, STATE_W)} ${fit(r.ver, VER_W)} ${r.title}${you}`, cols);
   if (selected) return `\x1b[1;36m${line}\x1b[0m`;
   if (r.state === "waiting") return `\x1b[1;33m${line}\x1b[0m`; // bold yellow — needs you
