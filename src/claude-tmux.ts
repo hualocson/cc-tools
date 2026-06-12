@@ -187,18 +187,20 @@ export interface PreviewOpts {
   pid: number;
 }
 
-/** The read-only watch key-table the preview popup starts in. */
+/** The watch key-table the preview popup starts in (neutralizes stray input). */
 const WATCH_TABLE = "ccpreview";
 /** The forwarding key-table the preview popup switches into for transcript mode. */
 const TRANSCRIPT_TABLE = "ccpreview-t";
 
 /**
  * Build the `tmux display-popup` argv (for tmux(...)) that shows the EXACT
- * selected pane live and read-only. The inner shell script creates a throwaway
- * grouped session (shares windows, independent active-window so the real client
- * is undisturbed), pins it to the pane's window, attaches read-only, and kills
- * it on detach. The `ccpreview` key-table (set elsewhere) makes q/Esc detach.
- * Pure — no tmux call here, so it is unit-testable.
+ * selected pane live. The inner shell script creates a throwaway grouped session
+ * (shares windows, independent active-window so the real client is undisturbed),
+ * pins it to the pane's window, attaches, and kills it on detach. The attach is
+ * NOT read-only: transcript mode forwards keys via `send-keys`, which tmux blocks
+ * from a read-only client. Watch-mode safety instead comes from the `ccpreview`
+ * key-table, which binds only q/Esc/o and routes every other key to a no-op via
+ * `Any` (so no stray keystroke reaches the watched pane). Pure — unit-testable.
  */
 export function previewPopupArgs(o: PreviewOpts): string[] {
   const tmp = `ccprev-${o.pid}-${o.paneId.replace("%", "")}`;
@@ -207,7 +209,7 @@ export function previewPopupArgs(o: PreviewOpts): string[] {
     `tmux new-session -d -s ${q(tmp)} -t ${q(o.session)}`,
     `tmux set-option -t ${q(tmp)} key-table ${WATCH_TABLE}`,
     `tmux select-window -t ${q(`${tmp}:${o.windowIndex}`)}`,
-    `tmux attach -r -t ${q(tmp)}`,
+    `tmux attach -t ${q(tmp)}`,
     `tmux kill-session -t ${q(tmp)} 2>/dev/null`,
   ].join("; ");
   return ["display-popup", "-w", "90%", "-h", "90%", "-T", `${o.label} · ${o.state}`, "-E", inner];
@@ -268,17 +270,20 @@ export function transcriptKeytableBindings(): string[][] {
 
 /**
  * Idempotently set up the preview key-tables. Watch table (ccpreview): q/Escape
- * detach (close popup), o opens transcript mode. Transcript table (ccpreview-t):
- * forwards keys to the pane, Escape returns to watch. bind-key overwrites, so
- * re-running is safe.
+ * detach (close popup), o opens transcript mode, and `Any` routes every other key
+ * to a harmless refresh-client — so on the (writable) preview attach no stray
+ * keystroke can reach the watched pane. Transcript table (ccpreview-t): forwards
+ * keys to the pane, Escape returns to watch. bind-key overwrites, so re-running is
+ * safe.
  */
 export async function ensurePreviewKeytable(): Promise<void> {
   await tmux(["bind-key", "-T", WATCH_TABLE, "q", "detach-client"]);
   await tmux(["bind-key", "-T", WATCH_TABLE, "Escape", "detach-client"]);
+  await tmux(["bind-key", "-T", WATCH_TABLE, "Any", "refresh-client"]);
   for (const args of transcriptKeytableBindings()) await tmux(args);
 }
 
-/** Open the live read-only preview popup for a pane. Blocks until it closes. */
+/** Open the live preview popup for a pane. Blocks until it closes. */
 export async function livePreview(opts: PreviewOpts): Promise<void> {
   await tmux(previewPopupArgs(opts));
 }

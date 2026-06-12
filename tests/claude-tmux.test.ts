@@ -139,7 +139,7 @@ test("ambiguousSessionError: lists panes when a session repeats", () => {
   expect(msg).toContain("window 2");
 });
 
-test("previewPopupArgs builds a read-only exact-pane popup argv", () => {
+test("previewPopupArgs builds a writable exact-pane popup argv", () => {
   const args = previewPopupArgs({
     session: "bp#710",
     windowIndex: "2",
@@ -155,7 +155,8 @@ test("previewPopupArgs builds a read-only exact-pane popup argv", () => {
   expect(joined).toContain("new-session -d -s 'ccprev-50321-395' -t 'bp#710'");
   expect(joined).toContain("set-option -t 'ccprev-50321-395' key-table ccpreview");
   expect(joined).toContain("select-window -t 'ccprev-50321-395:2'");
-  expect(joined).toContain("attach -r -t 'ccprev-50321-395'");
+  expect(joined).toContain("attach -t 'ccprev-50321-395'");
+  expect(joined).not.toContain("attach -r"); // writable: send-keys can't fire from a read-only client
   expect(joined).toContain("kill-session -t 'ccprev-50321-395'");
 });
 
@@ -245,6 +246,8 @@ test("ensurePreviewKeytable registers the transcript table and the o enter-toggl
   // watch table still detaches on q, and now opens transcript on o
   expect(watch).toContain("detach-client");
   expect(watch).toMatch(/ o\s+send-keys C-o.*set-option key-table ccpreview-t/);
+  // Any routes every other key to a no-op, so the writable attach leaks nothing
+  expect(watch).toMatch(/Any\s+refresh-client/);
   // transcript table forwards j and exits on Escape
   expect(trans).toMatch(/\bj\b\s+send-keys j/);
   expect(trans).toMatch(/Escape\s+send-keys C-o.*set-option key-table ccpreview/);
