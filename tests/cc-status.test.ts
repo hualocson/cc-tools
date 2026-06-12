@@ -2,7 +2,7 @@
 // These never touch tmux or real Claude sessions — they exercise string logic.
 
 import { expect, test } from "bun:test";
-import { buildDisplay, buildRows, formatRow, renderFrame, type Row } from "../bin/cc-status.ts";
+import { buildDisplay, buildRows, formatHeader, formatRow, renderFrame, type Row } from "../bin/cc-status.ts";
 import type { Pane } from "../src/claude-tmux.ts";
 
 const row = (over: Partial<Row> = {}): Row => ({
@@ -103,6 +103,28 @@ test("buildRows: duplicate sessions get a ⟨w⟩ label and sort by window", () 
   const cur = new Map([["%1", "q"], ["%2", "q"], ["%9", "q"]]);
   const rows = buildRows(panes, cur, cur, "");
   expect(rows.map((r) => r.label)).toEqual(["bp#710 ⟨w1⟩", "bp#710 ⟨w2⟩", "solo"]);
+});
+
+test("formatHeader: bold session summary", () => {
+  const h = formatHeader({ session: "bp#710", count: 2, busy: 1 }, 80);
+  expect(h.startsWith("\x1b[1m")).toBe(true);
+  expect(h).toContain("bp#710  (2 · 1 busy)");
+  expect(h.endsWith("\x1b[0m")).toBe(true);
+});
+
+test("formatRow grouped: child shows window index, indented, no session name", () => {
+  const line = formatRow(row({ windowIndex: "2", busy: true, timer: "53s" }), false, 80, true);
+  expect(line.startsWith("    ")).toBe(true); // 2-space indent + 2-space (unselected) marker
+  expect(line).toContain("w2");
+  expect(line).toContain("● busy 53s");
+  expect(line).not.toContain("bp#710"); // the session name lives in the header
+});
+
+test("formatRow grouped + selected: bold-cyan with the marker on the child", () => {
+  const line = formatRow(row({ windowIndex: "1" }), true, 80, true);
+  expect(line).toContain("\x1b[1;36m");
+  expect(line).toContain("▸ w1");
+  expect(line.endsWith("\x1b[0m")).toBe(true);
 });
 
 test("buildDisplay: singletons produce no headers", () => {

@@ -50,20 +50,27 @@ function fit(s: string, n: number): string {
   return a.length > n ? a.slice(0, n - 1).join("") + "…" : s.padEnd(n);
 }
 
+/** A bold session-group header line, e.g. "bp#710  (2 · 1 busy)". Pure. */
+export function formatHeader(h: { session: string; count: number; busy: number }, cols: number): string {
+  return `\x1b[1m${truncate(`${h.session}  (${h.count} · ${h.busy} busy)`, cols)}\x1b[0m`;
+}
+
 /**
- * Render one table row, truncated to the terminal width. Pure. The selected row
- * is wrapped in bold-cyan (`\x1b[1;36m … \x1b[0m`); the reset lands before the
- * row's clear-to-EOL in renderFrame, so the colour never bleeds into the next
- * line. Truncation happens on the plain text, before the (zero-width) SGR codes.
+ * Render one table row, truncated to the terminal width. Pure. A grouped child
+ * (grouped=true) shows "w<n>" indented 2 spaces under its session header; a flat
+ * row shows the full session label. Widths line up: flat = 2(marker)+SESS_W,
+ * child = 2(indent)+2(marker)+(SESS_W-2), so STATE/VER/TITLE stay column-aligned.
+ * The selected row is wrapped in bold-cyan; the reset lands before renderFrame's
+ * per-line clear-to-EOL, so the colour never bleeds into the next line.
  */
-export function formatRow(r: Row, selected: boolean, cols: number): string {
+export function formatRow(r: Row, selected: boolean, cols: number, grouped = false): string {
   const marker = selected ? "▸ " : "  ";
   const state = r.busy ? `● busy${r.timer ? " " + r.timer : ""}` : "○ idle";
   const you = r.isSelf ? " (you)" : "";
-  const line = truncate(
-    `${marker}${fit(r.label, SESS_W)} ${fit(state, STATE_W)} ${fit(r.ver, VER_W)} ${r.title}${you}`,
-    cols,
-  );
+  const name = grouped
+    ? `  ${marker}${fit("w" + r.windowIndex, SESS_W - 2)}`
+    : `${marker}${fit(r.label, SESS_W)}`;
+  const line = truncate(`${name} ${fit(state, STATE_W)} ${fit(r.ver, VER_W)} ${r.title}${you}`, cols);
   return selected ? `\x1b[1;36m${line}\x1b[0m` : line;
 }
 
