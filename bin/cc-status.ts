@@ -37,9 +37,6 @@ export interface Row {
 }
 
 const SESS_W = 38;
-const STATE_W = 16;
-const VER_W = 8;
-const STATE_COL = 2 + SESS_W + 1; // codepoint index where the STATE column starts (marker + name + separator)
 
 // ─── idle-timer display tunables ────────────────────────────────────────────
 // Everything governing how an idle row's elapsed time is shown. All three here.
@@ -137,45 +134,45 @@ export function formatHeader(h: { session: string; count: number; busy: number; 
 }
 
 /**
- * Wrap just the STATE column of an already-built, already-truncated row line in
- * `color` … reset, by codepoint position. The column starts at a fixed index
- * (the name/marker widths are constant), so this is splice-safe even after
- * truncation; if a narrow terminal truncated the column away, the line is
- * returned unchanged. The reset lands mid-line so the color never bleeds. Pure.
+ * Wrap the trailing `n` display cells of `line` in `color` … reset. STATE is the
+ * rightmost text on a row's line 1, so this colors exactly the STATE segment.
+ * No-op when `n` is out of range (a narrow terminal truncated STATE away). Pure.
  */
-export function colorStateColumn(line: string, color: string): string {
-  const chars = [...line];
-  if (chars.length <= STATE_COL) return line;
-  const end = Math.min(STATE_COL + STATE_W, chars.length);
-  return (
-    chars.slice(0, STATE_COL).join("") +
-    color +
-    chars.slice(STATE_COL, end).join("") +
-    "\x1b[0m" +
-    chars.slice(end).join("")
-  );
+export function colorTail(line: string, n: number, color: string): string {
+  const a = [...line];
+  if (n <= 0 || n > a.length) return line;
+  return a.slice(0, a.length - n).join("") + color + a.slice(a.length - n).join("") + "\x1b[0m";
 }
 
 /**
- * Render one table row, truncated to the terminal width. Pure. A grouped child
- * (grouped=true) shows "w<n>" indented 2 spaces under its session header; a flat
- * row shows the full session label. Widths line up: flat = 2(marker)+SESS_W,
- * child = 2(indent)+2(marker)+(SESS_W-2), so STATE/VER/TITLE stay column-aligned.
- * The selected row is wrapped in bold-cyan; the reset lands before renderFrame's
- * per-line clear-to-EOL, so the colour never bleeds into the next line.
+ * Render one session as TWO lines, each truncated to `cols`. Line 1: marker +
+ * SESSION label (left) + a right-aligned cluster ending in STATE. Line 2 (dim,
+ * indented 4): TITLE + " (you)" (left) + VER flush-right. A grouped child shows
+ * "w<n>" in place of the label. STATE is the rightmost text on line 1, so
+ * `colorTail` colors exactly the STATE segment. Selection wins (both lines
+ * bold-cyan); else waiting is bold-yellow on line 1 and a witnessed-fresh idle
+ * gets a green STATE; line 2 is dim unless selected. Pure.
  */
-export function formatRow(r: Row, selected: boolean, cols: number, grouped = false): string {
+export function formatRow(r: Row, selected: boolean, cols: number, grouped = false): [string, string] {
   const marker = selected ? "▸ " : "  ";
-  const state = stateText(r.state, r.timer, r.fresh);
+  const prefix = (grouped ? "  " : "") + marker;
+  const stateLab = stateText(r.state, r.timer, r.fresh);
+  const cluster = stateLab; // Phase 2 prepends git here
+  const clusterW = [...cluster].length;
+  const stateW = [...stateLab].length;
+  const budget = Math.max(1, cols - [...prefix].length - clusterW);
+  const ident = grouped ? fit("w" + r.windowIndex, budget) : fitSessionLabel(r.label, budget);
+  const l1 = truncate(prefix + ident + cluster, cols);
+
   const you = r.isSelf ? " (you)" : "";
-  const name = grouped
-    ? `  ${marker}${fit("w" + r.windowIndex, SESS_W - 2)}`
-    : `${marker}${fitSessionLabel(r.label, SESS_W)}`;
-  const line = truncate(`${name} ${fit(state, STATE_W)} ${fit(r.ver, VER_W)} ${r.title}${you}`, cols);
-  if (selected) return `\x1b[1;36m${line}\x1b[0m`;
-  if (r.state === "waiting") return `\x1b[1;33m${line}\x1b[0m`; // bold yellow — needs you
-  if (r.state === "idle" && r.fresh) return colorStateColumn(line, FRESH_COLOR); // just finished
-  return line; // measured idle, unknown idle, and the `· …` placeholder render normal
+  const titleBudget = Math.max(0, cols - 4 - [...r.ver].length);
+  const l2plain = truncate("    " + fit(r.title + you, titleBudget) + r.ver, cols);
+
+  if (selected) return [`\x1b[1;36m${l1}\x1b[0m`, `\x1b[1;36m${l2plain}\x1b[0m`];
+  const l2 = `\x1b[2m${l2plain}\x1b[0m`;
+  if (r.state === "waiting") return [`\x1b[1;33m${l1}\x1b[0m`, l2];
+  if (r.state === "idle" && r.fresh) return [colorTail(l1, stateW, FRESH_COLOR), l2];
+  return [l1, l2];
 }
 
 export type DisplayLine =
@@ -254,7 +251,12 @@ export function scrollIndicator(first: number, last: number, total: number): str
   return `${first}–${last}/${total}`;
 }
 
-const HEADER = `  ${"SESSION".padEnd(SESS_W)} ${"STATE".padEnd(STATE_W)} ${"VER".padEnd(VER_W)} TITLE`;
+/** The frozen column-header line: "SESSION" left, "STATE" flush-right. Pure. */
+function headerLine(cols: number): string {
+  const right = "STATE";
+  const budget = Math.max(1, cols - [...right].length);
+  return truncate(fit("  SESSION", budget) + right, cols);
+}
 
 /**
  * Render a pre-sliced viewport `visible` (already trimmed to fit, with any sticky
@@ -267,13 +269,13 @@ const HEADER = `  ${"SESSION".padEnd(SESS_W)} ${"STATE".padEnd(STATE_W)} ${"VER"
  * the string, writing is the caller's job.
  */
 export function renderFrame(visible: DisplayLine[], cursorPane: string, cols: number, footer: string[]): string {
-  const lines: string[] = [truncate(HEADER, cols)];
+  const lines: string[] = [headerLine(cols)];
   if (visible.length === 0) {
     lines.push(truncate("  no Claude sessions running", cols));
   } else {
     for (const d of visible) {
       if (d.kind === "header") lines.push(formatHeader(d, cols));
-      else lines.push(formatRow(d.row, d.row.paneId === cursorPane, cols, d.grouped));
+      else lines.push(...formatRow(d.row, d.row.paneId === cursorPane, cols, d.grouped));
     }
   }
   lines.push("");

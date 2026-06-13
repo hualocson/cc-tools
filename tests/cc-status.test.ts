@@ -32,34 +32,43 @@ const row = (over: Partial<Row> = {}): Row => ({
   ...over,
 });
 
-test("formatRow: selected row is bold-cyan, marked, and resets at the end", () => {
-  const line = formatRow(row(), true, 80);
-  expect(line).toContain("\x1b[1;36m"); // bold + cyan
-  expect(line).toContain("▸ ");
-  expect(line.endsWith("\x1b[0m")).toBe(true); // reset before the row's clear-to-EOL
-  expect(line).toContain("○ idle");
-  expect(line).toContain("bp#710");
+test("formatRow: selected row is bold-cyan on both lines, marked", () => {
+  const [l1, l2] = formatRow(row(), true, 80);
+  expect(l1).toContain("\x1b[1;36m"); // bold + cyan
+  expect(l1).toContain("▸ ");
+  expect(l1).toContain("○ idle");
+  expect(l1).toContain("bp#710");
+  expect(l2).toContain("\x1b[1;36m"); // line 2 also cyan when selected
+  expect(l1.endsWith("\x1b[0m")).toBe(true);
 });
 
-test("formatRow: an unselected row carries no color codes", () => {
-  const line = formatRow(row(), false, 80);
-  expect(line.startsWith("  ")).toBe(true);
-  expect(line).not.toContain("\x1b[");
+test("formatRow: an unselected row's line 1 carries no color codes", () => {
+  const [l1] = formatRow(row(), false, 80);
+  expect(l1.startsWith("  ")).toBe(true);
+  expect(l1).not.toContain("\x1b[");
 });
 
-test("formatRow: a busy row shows the timer", () => {
-  const line = formatRow(row({ state: "busy", timer: "53s" }), false, 80);
-  expect(line.startsWith("  ")).toBe(true);
-  expect(line).toContain("● busy 53s");
+test("formatRow: line 2 is dim and holds the title and version", () => {
+  const [, l2] = formatRow(row({ title: "review", ver: "2.1.170" }), false, 80);
+  expect(l2).toContain("\x1b[2m"); // dim
+  expect(l2).toContain("review");
+  expect(l2).toContain("2.1.170");
 });
 
-test("formatRow: the calling session is tagged (you)", () => {
-  expect(formatRow(row({ isSelf: true }), false, 80)).toContain("(you)");
+test("formatRow: a busy row shows the timer on line 1", () => {
+  const [l1] = formatRow(row({ state: "busy", timer: "53s" }), false, 80);
+  expect(l1).toContain("● busy 53s");
 });
 
-test("formatRow: a row never exceeds the column width", () => {
-  const line = formatRow(row({ title: "x".repeat(200) }), false, 40);
-  expect([...line].length).toBeLessThanOrEqual(40);
+test("formatRow: the calling session is tagged (you) on line 2", () => {
+  const [, l2] = formatRow(row({ isSelf: true }), false, 80);
+  expect(l2).toContain("(you)");
+});
+
+test("formatRow: neither line exceeds the column width", () => {
+  const [l1, l2] = formatRow(row({ title: "x".repeat(200), label: "y".repeat(200) }), false, 40);
+  expect([...l1.replace(/\x1b\[[0-9;]*m/g, "")].length).toBeLessThanOrEqual(40);
+  expect([...l2.replace(/\x1b\[[0-9;]*m/g, "")].length).toBeLessThanOrEqual(40);
 });
 
 test("renderFrame: wraps the frame in synchronized output and homes the cursor", () => {
@@ -154,18 +163,18 @@ test("formatHeader: bold session summary", () => {
 });
 
 test("formatRow grouped: child shows window index, indented, no session name", () => {
-  const line = formatRow(row({ windowIndex: "2", state: "busy", timer: "53s" }), false, 80, true);
-  expect(line.startsWith("    ")).toBe(true); // 2-space indent + 2-space (unselected) marker
-  expect(line).toContain("w2");
-  expect(line).toContain("● busy 53s");
-  expect(line).not.toContain("bp#710"); // the session name lives in the header
+  const [l1] = formatRow(row({ windowIndex: "2", state: "busy", timer: "53s" }), false, 80, true);
+  expect(l1.startsWith("    ")).toBe(true); // 2-space indent + 2-space (unselected) marker
+  expect(l1).toContain("w2");
+  expect(l1).toContain("● busy 53s");
+  expect(l1).not.toContain("bp#710"); // the session name lives in the header
 });
 
 test("formatRow grouped + selected: bold-cyan with the marker on the child", () => {
-  const line = formatRow(row({ windowIndex: "1" }), true, 80, true);
-  expect(line).toContain("\x1b[1;36m");
-  expect(line).toContain("▸ w1");
-  expect(line.endsWith("\x1b[0m")).toBe(true);
+  const [l1] = formatRow(row({ windowIndex: "1" }), true, 80, true);
+  expect(l1).toContain("\x1b[1;36m");
+  expect(l1).toContain("▸ w1");
+  expect(l1.endsWith("\x1b[0m")).toBe(true);
 });
 
 test("buildDisplay: singletons produce no headers", () => {
@@ -281,10 +290,10 @@ test("fitSessionLabel: splits on the first -- only", () => {
 });
 
 test("formatRow: a flat convention label shows the gapped key and stripped branch", () => {
-  const line = formatRow(row({ session: "bp#712--dev-chore-enhance-spec-721", label: "bp#712--dev-chore-enhance-spec-721" }), false, 80);
-  expect(line).toContain("bp#712  enhance-spec-721");
-  expect(line).not.toContain("dev-chore");
-  expect(line).not.toContain("--");
+  const [l1] = formatRow(row({ session: "bp#712--dev-chore-enhance-spec-721", label: "bp#712--dev-chore-enhance-spec-721" }), false, 80);
+  expect(l1).toContain("bp#712  enhance-spec-721");
+  expect(l1).not.toContain("dev-chore");
+  expect(l1).not.toContain("--");
 });
 
 test("formatHeader: the session name is key-protected and branch-stripped", () => {

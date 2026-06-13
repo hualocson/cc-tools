@@ -6,7 +6,7 @@ import { capturePane, ccPaste, classifyState, formatElapsed, isClaudeCmd, isWait
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
-import { buildRows, colorStateColumn, formatRow, idleTimerText, isFresh, stateText, trackIdle, type Row } from "../bin/cc-status.ts";
+import { buildRows, formatRow, idleTimerText, isFresh, stateText, trackIdle, type Row } from "../bin/cc-status.ts";
 
 const S = `cctest-${process.pid}`;
 const created = new Set<string>();
@@ -234,14 +234,14 @@ test("buildRows: a previously-seen menu pane is waiting", () => {
   expect(rows[0].state).toBe("waiting");
 });
 
-test("formatRow: a waiting row shows the ◆ marker in bold yellow", () => {
-  const row: Row = {
+test("formatRow: a waiting row is bold yellow on line 1", () => {
+  const r: Row = {
     session: "s", paneId: "%1", windowIndex: "1", state: "waiting", timer: null, fresh: false,
     ver: "2.1.170", title: "t", isSelf: false, label: "s",
   };
-  const out = formatRow(row, false, 80);
-  expect(out).toContain("◆ waiting");
-  expect(out).toContain("\x1b[1;33m"); // bold yellow
+  const [l1] = formatRow(r, false, 80);
+  expect(l1).toContain("◆ waiting");
+  expect(l1).toContain("\x1b[1;33m"); // bold yellow
 });
 
 test("a grouped session's select-window does not move the original (invariant #2)", async () => {
@@ -370,21 +370,6 @@ test("trackIdle: panes that vanished are forgotten", () => {
   expect(idleSince.has("%gone")).toBe(false);
 });
 
-test("colorStateColumn wraps the STATE column span, no-ops on short lines", () => {
-  // Layout: STATE_COL = 2 (marker) + 38 (SESS_W) + 1 (separator) = 41; STATE_W = 16 → span [41, 57)
-  const line = "x".repeat(60);
-  expect(colorStateColumn(line, "\x1b[32m")).toBe(
-    "x".repeat(41) + "\x1b[32m" + "x".repeat(16) + "\x1b[0m" + "x".repeat(3),
-  );
-  expect(colorStateColumn("short", "\x1b[32m")).toBe("short"); // shorter than STATE_COL → unchanged
-});
-
-test("colorStateColumn clamps the reset when the line ends mid-column", () => {
-  const line = "y".repeat(50); // column span [41, 57) but the line ends at 50
-  expect(colorStateColumn(line, "\x1b[32m")).toBe(
-    "y".repeat(41) + "\x1b[32m" + "y".repeat(9) + "\x1b[0m",
-  );
-});
 
 test("stateText: a fresh idle row swaps ○ for the fresh glyph", () => {
   expect(stateText("idle", null, true)).toBe("\u{F04B2} idle");
@@ -425,37 +410,37 @@ test("trackIdle: idle→busy→idle starts a fresh count on the return", () => {
   expect(idleSince.get("%1")).toBe(3_000); // witnessed return → fresh now, not 100
 });
 
-test("formatRow: a fresh idle row colors only the STATE column green and uses the fresh glyph", () => {
+test("formatRow: a fresh idle row colors only the STATE segment green, uses the fresh glyph", () => {
   const r: Row = { ...row("%1", "idle"), fresh: true, timer: null };
-  const out = formatRow(r, false, 80);
-  expect(out).toContain("\u{F04B2} idle"); // fresh glyph, not ○
-  expect(out).not.toContain("○ idle");
-  expect(out).toContain("\x1b[32m"); // green
-  expect(out).toContain("\x1b[0m"); // reset
-  expect(out).not.toContain("\x1b[1;36m"); // not selected
+  const [l1] = formatRow(r, false, 80);
+  expect(l1).toContain("\x1b[32m\u{F04B2} idle"); // green inserted right before the STATE text
+  expect(l1).not.toContain("○ idle");
+  expect(l1).toContain("\x1b[0m");
+  expect(l1).not.toContain("\x1b[1;36m"); // not selected
 });
 
-test("formatRow: an unknown idle row (not fresh) has no color", () => {
+test("formatRow: an unknown idle row (not fresh) has no color on line 1", () => {
   const r: Row = { ...row("%1", "idle"), fresh: false, timer: null };
-  expect(formatRow(r, false, 80)).not.toContain("\x1b["); // plain line, no escapes
+  const [l1] = formatRow(r, false, 80);
+  expect(l1).not.toContain("\x1b[");
 });
 
-test("formatRow: a measured idle row (timer set) has no color", () => {
+test("formatRow: a measured idle row (timer set) has no color on line 1", () => {
   const r: Row = { ...row("%1", "idle"), fresh: false, timer: "2m" };
-  const out = formatRow(r, false, 80);
-  expect(out).toContain("○ idle 2m");
-  expect(out).not.toContain("\x1b[");
+  const [l1] = formatRow(r, false, 80);
+  expect(l1).toContain("○ idle 2m");
+  expect(l1).not.toContain("\x1b[");
 });
 
-test("formatRow: a selected fresh idle row is whole-row cyan, no green", () => {
+test("formatRow: a selected fresh idle row is whole-line cyan, no green", () => {
   const r: Row = { ...row("%1", "idle"), fresh: true, timer: null };
-  const out = formatRow(r, true, 80);
-  expect(out).toContain("\x1b[1;36m"); // bold cyan whole row
-  expect(out).not.toContain("\x1b[32m"); // green never applied when selected
+  const [l1] = formatRow(r, true, 80);
+  expect(l1).toContain("\x1b[1;36m"); // bold cyan
+  expect(l1).not.toContain("\x1b[32m"); // green never applied when selected
 });
 
-test("formatRow: a grouped fresh idle row colors the STATE column at the same position", () => {
+test("formatRow: a grouped fresh idle row colors the STATE segment green", () => {
   const r: Row = { ...row("%1", "idle"), fresh: true, timer: null };
-  const out = formatRow(r, false, 80, true); // grouped child row
-  expect(out).toContain("\x1b[32m\u{F04B2} idle"); // green + fresh glyph land exactly on the STATE column in grouped layout too
+  const [l1] = formatRow(r, false, 80, true); // grouped child row
+  expect(l1).toContain("\x1b[32m\u{F04B2} idle");
 });
