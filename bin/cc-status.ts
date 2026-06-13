@@ -48,6 +48,7 @@ const IDLE_FRESH_WINDOW_MS = 5 * 60_000; // < this: row is "just finished" (gree
 const IDLE_COARSE_AFTER_MS = 10 * 60_000; // ≥ this: drop seconds from the elapsed (12m, not 12m 41s)
 const FRESH_COLOR = "\x1b[32m"; // green — STATE-column color for a freshly-idle ("just finished") row
 const FRESH_GLYPH = "\u{F04B2}"; // STATE glyph for a freshly-idle row (replaces ○; Nerd Font PUA U+F04B2)
+const SCROLLOFF = 1; // viewport: keep this many context rows past the cursor before scrolling
 
 /** Truncate to `n` display cells, marking the cut with an ellipsis. */
 function truncate(s: string, n: number): string {
@@ -418,6 +419,7 @@ const state = {
   idleSince: new Map<string, number>(),
   idleWitnessed: new Set<string>(),
   intervalMs: 1000,
+  scrollTop: 0, // viewport: index of the first visible display line, persisted across frames
 };
 
 const OUT = process.stdout;
@@ -493,7 +495,15 @@ function footer(): string[] {
 }
 
 function render(): void {
-  OUT.write(renderFrame(buildDisplay(state.rows), state.cursorPane, OUT.columns ?? 80, footer()));
+  const cols = OUT.columns ?? 80;
+  const termRows = OUT.rows ?? 24;
+  const f = footer();
+  const bodyHeight = Math.max(1, termRows - 2 - f.length); // column header + blank + footer
+  const display = buildDisplay(state.rows);
+  const cursorIdx = display.findIndex((d) => d.kind === "row" && d.row.paneId === state.cursorPane);
+  const { scrollTop, visible } = viewport(display, cursorIdx, bodyHeight, state.scrollTop, SCROLLOFF);
+  state.scrollTop = scrollTop;
+  OUT.write(renderFrame(visible, state.cursorPane, cols, f));
 }
 
 async function refresh(): Promise<void> {
