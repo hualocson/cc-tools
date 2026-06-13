@@ -8,6 +8,7 @@ import {
   formatHeader,
   formatRow,
   renderFrame,
+  scrollIndicator,
   trackIdle,
   truncateMiddle,
   stripBranchPrefix,
@@ -434,4 +435,8 @@ test("viewport: a flat row at the top needs no sticky header", () => {
   const { visible } = viewport(groupedDisplay(), 4, 2, 4, 1);
   expect(visible[0].kind).toBe("row");
   expect((visible[0] as { row: Row }).row.paneId).toBe("%4");
+});
+
+test("scrollIndicator: formats the 1-based window position", () => {
+  expect(scrollIndicator(12, 28, 40)).toBe("12–28/40");
 });

@@ -249,6 +249,11 @@ export function viewport(
   return { scrollTop, visible: display.slice(scrollTop, scrollTop + h) };
 }
 
+/** A compact "first–last/total" window-position read-out for the footer. Pure. */
+export function scrollIndicator(first: number, last: number, total: number): string {
+  return `${first}–${last}/${total}`;
+}
+
 const HEADER = `  ${"SESSION".padEnd(SESS_W)} ${"STATE".padEnd(STATE_W)} ${"VER".padEnd(VER_W)} TITLE`;
 
 /**
@@ -503,6 +508,10 @@ function render(): void {
   const cursorIdx = display.findIndex((d) => d.kind === "row" && d.row.paneId === state.cursorPane);
   const { scrollTop, visible } = viewport(display, cursorIdx, bodyHeight, state.scrollTop, SCROLLOFF);
   state.scrollTop = scrollTop;
+  if (state.mode === "list" && display.length > bodyHeight && f.length) {
+    const last = Math.min(display.length, scrollTop + bodyHeight);
+    f[0] += ` · ${scrollIndicator(scrollTop + 1, last, display.length)} ▲▼`;
+  }
   OUT.write(renderFrame(visible, state.cursorPane, cols, f));
 }
 
