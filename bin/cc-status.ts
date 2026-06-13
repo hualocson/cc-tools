@@ -8,6 +8,8 @@ import {
   claudePanes,
   classifyState,
   formatElapsed,
+  formatGitState,
+  type GitState,
   livePreview,
   newestTranscriptMtime,
   type Pane,
@@ -34,6 +36,7 @@ export interface Row {
   title: string;
   isSelf: boolean;
   label: string; // SESSION column text; gets a ⟨w<n>⟩ suffix when the session repeats
+  git?: GitState | null; // worktree git status, set in refresh() from the cache; undefined/null = none
 }
 
 const SESS_W = 38;
@@ -157,7 +160,8 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   const marker = selected ? "▸ " : "  ";
   const prefix = (grouped ? "  " : "") + marker;
   const stateLab = stateText(r.state, r.timer, r.fresh);
-  const cluster = stateLab; // Phase 2 prepends git here
+  const git = r.git ? formatGitState(r.git) : "";
+  const cluster = git ? `${git}  ${stateLab}` : stateLab;
   const clusterW = [...cluster].length;
   const stateW = [...stateLab].length;
   const budget = Math.max(1, cols - [...prefix].length - clusterW);

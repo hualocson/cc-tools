@@ -446,3 +446,22 @@ test("viewport: empty list yields no visible items", () => {
 test("scrollIndicator: formats the 1-based window position", () => {
   expect(scrollIndicator(12, 28, 40)).toBe("12–28/40");
 });
+
+test("formatRow: git status sits just left of STATE on line 1", () => {
+  const [l1] = formatRow(row({ state: "busy", timer: "5s", git: { dirty: 3, ahead: 2, behind: 0 } }), false, 80);
+  expect(l1).toContain("✎3 ↑2");
+  expect(l1.indexOf("✎3")).toBeLessThan(l1.indexOf("● busy")); // git precedes STATE
+});
+
+test("formatRow: a clean git state shows no git glyphs", () => {
+  const [l1] = formatRow(row({ git: { dirty: 0, ahead: 0, behind: 0 } }), false, 80);
+  expect(l1).not.toContain("✎");
+  expect(l1).not.toContain("↑");
+});
+
+test("formatRow: a fresh idle row with git still greens only the STATE segment", () => {
+  const r = row({ state: "idle", fresh: true, timer: null, git: { dirty: 1, ahead: 0, behind: 0 } });
+  const [l1] = formatRow(r, false, 80);
+  expect(l1).toContain("\x1b[32m\u{F04B2} idle"); // green still lands on STATE, not git
+  expect(l1).toContain("✎1");
+});
