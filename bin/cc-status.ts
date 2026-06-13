@@ -9,6 +9,7 @@ import {
   classifyState,
   formatElapsed,
   formatGitState,
+  gitState,
   type GitState,
   livePreview,
   newestTranscriptMtime,
@@ -49,6 +50,7 @@ const IDLE_COARSE_AFTER_MS = 10 * 60_000; // ≥ this: drop seconds from the ela
 const FRESH_COLOR = "\x1b[32m"; // green — STATE-column color for a freshly-idle ("just finished") row
 const FRESH_GLYPH = "\u{F04B2}"; // STATE glyph for a freshly-idle row (replaces ○; Nerd Font PUA U+F04B2)
 const SCROLLOFF = 1; // viewport: keep this many context rows past the cursor before scrolling
+const GIT_REFRESH_MS = 10_000; // git status is swept at most this often, off the render path
 
 /** Truncate to `n` display cells, marking the cut with an ellipsis. */
 function truncate(s: string, n: number): string {
@@ -472,6 +474,9 @@ const state = {
   idleWitnessed: new Set<string>(),
   intervalMs: 1000,
   scrollTop: 0, // viewport: index of the first visible display line, persisted across frames
+  gitCache: new Map<string, GitState | null>(), // GitState is imported in Task 5
+  gitSweepAt: 0, // epoch ms of the last git sweep
+  gitSweeping: false, // a sweep is in flight (prevents overlap)
 };
 
 const OUT = process.stdout;
@@ -564,6 +569,25 @@ function render(): void {
   OUT.write(renderFrame(visible, state.cursorPane, cols, f));
 }
 
+/**
+ * Refresh the git cache for the given worktree paths, at most once per
+ * GIT_REFRESH_MS and never overlapping. Runs off the render path; repaints when
+ * done so freshly-read git state appears. Prunes cache entries for vanished paths.
+ */
+async function sweepGit(now: number, paths: string[]): Promise<void> {
+  if (state.gitSweeping || now - state.gitSweepAt < GIT_REFRESH_MS) return;
+  state.gitSweeping = true;
+  state.gitSweepAt = now;
+  try {
+    await Promise.all(paths.map(async (p) => state.gitCache.set(p, await gitState(p))));
+    const live = new Set(paths);
+    for (const k of [...state.gitCache.keys()]) if (!live.has(k)) state.gitCache.delete(k);
+  } finally {
+    state.gitSweeping = false;
+  }
+  render();
+}
+
 async function refresh(): Promise<void> {
   state.flash = ""; // clear last tick's flash (it showed for ~one refresh cycle)
   const panes = await claudePanes();
@@ -614,6 +638,9 @@ async function refresh(): Promise<void> {
       }
     }
   }
+
+  for (const r of state.rows) r.git = state.gitCache.get(paneCwd.get(r.paneId) ?? "") ?? null;
+  void sweepGit(now, [...new Set(panes.map((p) => p.path))]);
 
   if (state.mode === "list" && !state.rows.some((r) => r.paneId === state.cursorPane)) {
     state.cursorPane = state.rows[0]?.paneId ?? "";
