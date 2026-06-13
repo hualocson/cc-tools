@@ -209,14 +209,45 @@ export function buildDisplay(rows: Row[]): DisplayLine[] {
   return out;
 }
 
+/** Physical line height of a display item: a header is 1 line, a row is 2. */
+const itemHeight = (d: DisplayLine): number => (d.kind === "header" ? 1 : 2);
+
+/** Count of whole items from `top` whose cumulative height fits in `H` (≥1 item). */
+function fitCount(display: DisplayLine[], top: number, H: number): number {
+  let used = 0, n = 0;
+  for (let i = top; i < display.length; i++) {
+    const h = itemHeight(display[i]);
+    if (n > 0 && used + h > H) break; // always keep at least the first item
+    used += h;
+    n++;
+  }
+  return n;
+}
+
+/** Do items `top..target` (inclusive) fit in `H` physical lines? */
+function rangeFits(display: DisplayLine[], top: number, target: number, H: number): boolean {
+  let used = 0;
+  for (let i = top; i <= target; i++) used += itemHeight(display[i]);
+  return used <= H;
+}
+
+/** Smallest scrollTop such that the tail (that index..end) fills, not overflows, `H`. */
+function maxScrollTop(display: DisplayLine[], H: number): number {
+  let used = 0;
+  for (let t = display.length - 1; t >= 0; t--) {
+    used += itemHeight(display[t]);
+    if (used > H) return t + 1;
+  }
+  return 0;
+}
+
 /**
- * Slice `display` to the `bodyHeight` lines that fit, following the cursor with a
- * `margin`-row scrolloff (the view scrolls before the cursor reaches the edge).
- * `scrollTop` is carried across frames so the window only moves when the cursor
- * moves or the list changes. If the top visible line is a grouped child whose
- * session header has scrolled above the window, the nearest preceding header is
- * prepended as a sticky header (consuming one body line) so children never lose
- * their session context. Pure; the caller persists the returned `scrollTop`.
+ * Slice `display` to the items that fit in `bodyHeight` PHYSICAL lines, following
+ * the cursor with a `margin`-item scrolloff. A row is a 2-line atomic item and is
+ * never split across an edge; a header is 1 line. `scrollTop` (an item index) is
+ * carried across frames. When the top visible item is a grouped child whose header
+ * scrolled above the window, the nearest preceding header is prepended (1 line) and
+ * trailing items are dropped to stay within `bodyHeight`. Pure.
  */
 export function viewport(
   display: DisplayLine[],
@@ -225,25 +256,35 @@ export function viewport(
   prevScrollTop: number,
   margin: number,
 ): { scrollTop: number; visible: DisplayLine[] } {
-  const h = Math.max(1, bodyHeight);
-  const maxTop = Math.max(0, display.length - h);
-  const m = Math.min(margin, Math.floor((h - 1) / 2)); // degrade margin on tiny windows
-  const cur = cursorIdx < 0 ? 0 : cursorIdx;
+  const H = Math.max(1, bodyHeight);
+  if (display.length === 0) return { scrollTop: 0, visible: [] };
+  const cur = Math.max(0, Math.min(cursorIdx < 0 ? 0 : cursorIdx, display.length - 1));
+  let scrollTop = Math.max(0, Math.min(prevScrollTop, display.length - 1));
 
-  let scrollTop = prevScrollTop;
-  if (cur < scrollTop + m) scrollTop = cur - m;
-  if (cur > scrollTop + h - 1 - m) scrollTop = cur - h + 1 + m;
-  scrollTop = Math.max(0, Math.min(scrollTop, maxTop));
+  // Top scrolloff: keep `margin` items above the cursor.
+  if (cur - margin < scrollTop) scrollTop = Math.max(0, cur - margin);
+
+  // Bottom scrolloff: scroll down until the cursor (+ up to `margin` trailing
+  // items) is fully visible, never scrolling the cursor itself off the top.
+  const target = Math.min(display.length - 1, cur + margin);
+  while (scrollTop < cur && !rangeFits(display, scrollTop, target, H)) scrollTop++;
+
+  // Don't over-scroll past where the tail fills the window.
+  scrollTop = Math.max(0, Math.min(scrollTop, maxScrollTop(display, H)));
+
+  let visible = display.slice(scrollTop, scrollTop + fitCount(display, scrollTop, H));
 
   const top = display[scrollTop];
   if (top && top.kind === "row" && top.grouped) {
     let hi = scrollTop - 1;
     while (hi >= 0 && display[hi].kind !== "header") hi--;
     if (hi >= 0) {
-      return { scrollTop, visible: [display[hi], ...display.slice(scrollTop, scrollTop + h - 1)] };
+      visible = [display[hi], ...visible];
+      let used = visible.reduce((s, d) => s + itemHeight(d), 0);
+      while (visible.length > 1 && used > H) used -= itemHeight(visible.pop()!);
     }
   }
-  return { scrollTop, visible: display.slice(scrollTop, scrollTop + h) };
+  return { scrollTop, visible };
 }
 
 /** A compact "first–last/total" window-position read-out for the footer. Pure. */
@@ -510,12 +551,10 @@ function render(): void {
   const cursorIdx = display.findIndex((d) => d.kind === "row" && d.row.paneId === state.cursorPane);
   const { scrollTop, visible } = viewport(display, cursorIdx, bodyHeight, state.scrollTop, SCROLLOFF);
   state.scrollTop = scrollTop;
-  if (state.mode === "list" && display.length > bodyHeight && f.length) {
-    // viewport() prepends a sticky header (a re-render of a line above the
-    // window) when the top row is an orphaned grouped child; that line isn't the
-    // backing row at scrollTop, so don't count it toward the position read-out.
-    const stickied = visible.length > 0 && visible[0] !== display[scrollTop];
-    const last = scrollTop + visible.length - (stickied ? 1 : 0);
+  const stickied = visible.length > 0 && visible[0] !== display[scrollTop];
+  const shown = visible.length - (stickied ? 1 : 0);
+  const last = scrollTop + shown;
+  if (state.mode === "list" && f.length && (scrollTop > 0 || last < display.length)) {
     f[0] += ` · ${scrollIndicator(scrollTop + 1, last, display.length)} ▲▼`;
   }
   OUT.write(renderFrame(visible, state.cursorPane, cols, f));
