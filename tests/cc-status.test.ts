@@ -60,6 +60,19 @@ test("formatRow: a busy row shows the timer on line 1", () => {
   expect(l1).toContain("● busy 53s");
 });
 
+test("formatRow: a busy row colors only the STATE segment blue", () => {
+  const [l1] = formatRow(row({ state: "busy", timer: "53s" }), false, 80);
+  expect(l1).toContain("\x1b[34m● busy 53s"); // blue inserted right before STATE
+  expect(l1).toContain("\x1b[0m");
+  expect(l1).not.toContain("\x1b[1;36m"); // not selected
+});
+
+test("formatRow: a selected busy row is whole-line cyan, no blue", () => {
+  const [l1] = formatRow(row({ state: "busy", timer: "53s" }), true, 80);
+  expect(l1).toContain("\x1b[1;36m"); // bold cyan
+  expect(l1).not.toContain("\x1b[34m"); // blue never applied when selected
+});
+
 test("formatRow: the calling session is tagged (you) on line 2", () => {
   const [, l2] = formatRow(row({ isSelf: true }), false, 80);
   expect(l2).toContain("(you)");

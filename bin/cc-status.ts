@@ -48,6 +48,7 @@ const IDLE_TIMER_THRESHOLD_MS = 10_000; // < this: an idle row shows no number y
 const IDLE_FRESH_WINDOW_MS = 5 * 60_000; // < this: row is "just finished" (green STATE column)
 const IDLE_COARSE_AFTER_MS = 10 * 60_000; // ≥ this: drop seconds from the elapsed (12m, not 12m 41s)
 const FRESH_COLOR = "\x1b[32m"; // green — STATE-column color for a freshly-idle ("just finished") row
+const BUSY_COLOR = "\x1b[34m"; // blue — STATE-column color for an actively-working row
 const FRESH_GLYPH = "\u{F04B2}"; // STATE glyph for a freshly-idle row (replaces ○; Nerd Font PUA U+F04B2)
 const SCROLLOFF = 1; // viewport: keep this many context rows past the cursor before scrolling
 const GIT_REFRESH_MS = 10_000; // git status is swept at most this often, off the render path
@@ -155,8 +156,9 @@ export function colorTail(line: string, n: number, color: string): string {
  * indented 4): TITLE + " (you)" (left) + VER flush-right. A grouped child shows
  * "w<n>" in place of the label. STATE is the rightmost text on line 1, so
  * `colorTail` colors exactly the STATE segment. Selection wins (both lines
- * bold-cyan); else waiting is bold-yellow on line 1 and a witnessed-fresh idle
- * gets a green STATE; line 2 is dim unless selected. Pure.
+ * bold-cyan); else waiting is bold-yellow on line 1, a busy row gets a blue
+ * STATE, and a witnessed-fresh idle gets a green STATE; line 2 is dim unless
+ * selected. Pure.
  */
 export function formatRow(r: Row, selected: boolean, cols: number, grouped = false): [string, string] {
   const marker = selected ? "▸ " : "  ";
@@ -177,6 +179,7 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   if (selected) return [`\x1b[1;36m${l1}\x1b[0m`, `\x1b[1;36m${l2plain}\x1b[0m`];
   const l2 = `\x1b[2m${l2plain}\x1b[0m`;
   if (r.state === "waiting") return [`\x1b[1;33m${l1}\x1b[0m`, l2];
+  if (r.state === "busy") return [colorTail(l1, stateW, BUSY_COLOR), l2];
   if (r.state === "idle" && r.fresh) return [colorTail(l1, stateW, FRESH_COLOR), l2];
   return [l1, l2];
 }
