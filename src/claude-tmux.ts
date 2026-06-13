@@ -38,8 +38,50 @@ export function formatGitState(g: GitState): string {
   return parts.join(" ");
 }
 
+/**
+ * Git working-tree status for a worktree `path`, or null when `path` is not a git
+ * work tree / git is unavailable. `dirty` = porcelain entry count; ahead/behind are
+ * measured against the base branch (`main`, else `master`) via
+ * `rev-list --left-right --count <base>...HEAD` and are 0 when no base exists.
+ */
+export async function gitState(path: string): Promise<GitState | null> {
+  const status = await run(["git", "-C", path, "status", "--porcelain"]);
+  if (status === null) return null; // not a git work tree (or git missing)
+  const dirty = status.split("\n").filter((l) => l.length > 0).length;
+
+  let base: string | null = null;
+  for (const b of ["main", "master"]) {
+    if ((await run(["git", "-C", path, "rev-parse", "--verify", "--quiet", b])) !== null) {
+      base = b;
+      break;
+    }
+  }
+  let ahead = 0;
+  let behind = 0;
+  if (base) {
+    const counts = await run(["git", "-C", path, "rev-list", "--left-right", "--count", `${base}...HEAD`]);
+    if (counts) {
+      const [b, a] = counts.trim().split(/\s+/).map(Number);
+      behind = Number.isFinite(b) ? b : 0;
+      ahead = Number.isFinite(a) ? a : 0;
+    }
+  }
+  return { dirty, ahead, behind };
+}
+
 /** A user-facing error: tools print its message with their name and exit 1. */
 export class CcError extends Error {}
+
+/** Run a command, returning stdout on exit 0, else null (also null if it can't spawn). */
+async function run(cmd: string[]): Promise<string | null> {
+  try {
+    const proc = Bun.spawn(cmd, { stdout: "pipe", stderr: "ignore" });
+    const out = await new Response(proc.stdout).text();
+    return (await proc.exited) === 0 ? out : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Run tmux with array args (no shell quoting pitfalls). Returns stdout + exit code. */
 export async function tmux(

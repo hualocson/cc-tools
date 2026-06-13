@@ -2,7 +2,7 @@
 // Creates throwaway tmux sessions (named cctest-*) and tears them down after.
 
 import { afterAll, expect, test } from "bun:test";
-import { capturePane, ccPaste, classifyState, formatElapsed, formatGitState, isClaudeCmd, isWaitingPrompt, newestJsonlMtime, paneIsIdle, resolveTarget, tmux, claudePanes, selfPane, ambiguousSessionError, previewPopupArgs, transcriptDir, type GitState, type Pane } from "../src/claude-tmux.ts";
+import { capturePane, ccPaste, classifyState, formatElapsed, formatGitState, gitState, isClaudeCmd, isWaitingPrompt, newestJsonlMtime, paneIsIdle, resolveTarget, tmux, claudePanes, selfPane, ambiguousSessionError, previewPopupArgs, transcriptDir, type GitState, type Pane } from "../src/claude-tmux.ts";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
@@ -460,4 +460,31 @@ test("formatGitState: ahead only / behind only", () => {
 
 test("formatGitState: dirty + ahead + behind, in that order", () => {
   expect(formatGitState({ dirty: 3, ahead: 2, behind: 1 })).toBe("✎3 ↑2 ↓1");
+});
+
+test("gitState: returns null for a non-git directory", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ccgit-nongit-"));
+  try {
+    expect(await gitState(dir)).toBe(null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("gitState: counts dirty entries in a git work tree", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ccgit-repo-"));
+  const git = (args: string[]) => Bun.spawn(["git", "-C", dir, ...args], { stdout: "ignore", stderr: "ignore" }).exited;
+  try {
+    await git(["init", "-q"]);
+    await git(["config", "user.email", "t@t"]);
+    await git(["config", "user.name", "t"]);
+    writeFileSync(join(dir, "a.txt"), "x"); // one untracked file
+    const g = await gitState(dir);
+    expect(g).not.toBe(null);
+    expect(g!.dirty).toBe(1);
+    expect(typeof g!.ahead).toBe("number");
+    expect(typeof g!.behind).toBe("number");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
