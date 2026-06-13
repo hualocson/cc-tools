@@ -62,7 +62,7 @@ test("formatRow: a row never exceeds the column width", () => {
 });
 
 test("renderFrame: wraps the frame in synchronized output and homes the cursor", () => {
-  const frame = renderFrame([row()], "%1", 80, ["footer"]);
+  const frame = renderFrame(buildDisplay([row()]), "%1", 80, ["footer"]);
   expect(frame.startsWith("\x1b[?2026h")).toBe(true);
   expect(frame).toContain("\x1b[H");
   expect(frame.endsWith("\x1b[?2026l")).toBe(true);
@@ -71,8 +71,11 @@ test("renderFrame: wraps the frame in synchronized output and homes the cursor",
 });
 
 test("renderFrame: marks the selected row and includes the others", () => {
-  const rows = [row({ session: "alpha", paneId: "%1", label: "alpha" }), row({ session: "bp#710", paneId: "%2", label: "bp#710" })];
-  const frame = renderFrame(rows, "%2", 80, []);
+  const rows = [
+    row({ session: "alpha", paneId: "%1", label: "alpha" }),
+    row({ session: "bp#710", paneId: "%2", label: "bp#710" }),
+  ];
+  const frame = renderFrame(buildDisplay(rows), "%2", 80, []);
   expect(frame).toContain("▸ bp#710");
   expect(frame).toContain("  alpha");
 });
@@ -82,21 +85,28 @@ test("renderFrame: a duplicate session renders a header and w<n> children", () =
     row({ session: "bp#710", paneId: "%1", windowIndex: "1", label: "bp#710 ⟨w1⟩" }),
     row({ session: "bp#710", paneId: "%2", windowIndex: "2", label: "bp#710 ⟨w2⟩" }),
   ];
-  const frame = renderFrame(rows, "%1", 80, []);
-  expect(frame).toContain("bp#710  (2 · 0 busy)"); // the group header
+  const frame = renderFrame(buildDisplay(rows), "%1", 80, []);
+  expect(frame).toContain("bp#710  (2 · 0 busy)");
   expect(frame).toContain("w1");
   expect(frame).toContain("w2");
 });
 
 test("renderFrame: a single-Claude session shows no header", () => {
-  const frame = renderFrame([row({ session: "solo", paneId: "%1", label: "solo" })], "%1", 80, []);
-  expect(frame).not.toContain("(1 · "); // no "(count · busy)" header for a singleton
+  const frame = renderFrame(buildDisplay([row({ session: "solo", paneId: "%1", label: "solo" })]), "%1", 80, []);
+  expect(frame).not.toContain("(1 · ");
   expect(frame).toContain("solo");
 });
 
-test("renderFrame: empty session list shows a placeholder", () => {
+test("renderFrame: empty slice shows a placeholder", () => {
   const frame = renderFrame([], "", 80, ["0 sessions"]);
   expect(frame).toContain("no Claude sessions running");
+});
+
+test("renderFrame: the last line has no trailing newline before the clear-to-end", () => {
+  const frame = renderFrame([], "", 80, ["only"]);
+  expect(frame).toContain("only\x1b[K\x1b[J"); // no \r\n between the last line and \x1b[J
+  expect(frame).not.toContain("only\x1b[K\r\n");
+  expect(frame).toContain("\r\n"); // earlier lines are still newline-separated
 });
 
 const pane = (over: Partial<Pane> = {}): Pane => ({

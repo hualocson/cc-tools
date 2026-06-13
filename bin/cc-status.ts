@@ -251,18 +251,21 @@ export function viewport(
 const HEADER = `  ${"SESSION".padEnd(SESS_W)} ${"STATE".padEnd(STATE_W)} ${"VER".padEnd(VER_W)} TITLE`;
 
 /**
- * Build the whole frame as one string. Synchronized-output (mode 2026) brackets
- * an atomic swap; cursor-home + per-line clear-to-EOL overwrite in place (no
- * full clear → no flicker); a trailing clear-to-end-of-screen drops stale rows
- * when the table shrinks. `footer` is the dynamic status/help/composer lines.
- * Pure: returns the string, writing is the caller's job.
+ * Render a pre-sliced viewport `visible` (already trimmed to fit, with any sticky
+ * header prepended by `viewport`) as one frame string. Synchronized-output (mode
+ * 2026) brackets an atomic swap; cursor-home + per-line clear-to-EOL overwrite in
+ * place (no full clear → no flicker); a trailing clear-to-end-of-screen drops
+ * stale rows when the table shrinks. The final line carries NO trailing newline —
+ * a newline in the bottom-right cell scrolls the terminal even when the frame
+ * exactly fits. `footer` is the dynamic status/help/composer lines. Pure: returns
+ * the string, writing is the caller's job.
  */
-export function renderFrame(rows: Row[], cursorPane: string, cols: number, footer: string[]): string {
+export function renderFrame(visible: DisplayLine[], cursorPane: string, cols: number, footer: string[]): string {
   const lines: string[] = [truncate(HEADER, cols)];
-  if (rows.length === 0) {
+  if (visible.length === 0) {
     lines.push(truncate("  no Claude sessions running", cols));
   } else {
-    for (const d of buildDisplay(rows)) {
+    for (const d of visible) {
       if (d.kind === "header") lines.push(formatHeader(d, cols));
       else lines.push(formatRow(d.row, d.row.paneId === cursorPane, cols, d.grouped));
     }
@@ -271,7 +274,10 @@ export function renderFrame(rows: Row[], cursorPane: string, cols: number, foote
   for (const f of footer) lines.push(truncate(f, cols));
 
   let frame = "\x1b[?2026h\x1b[H";
-  for (const l of lines) frame += l + "\x1b[K\r\n";
+  lines.forEach((l, i) => {
+    frame += l + "\x1b[K";
+    if (i < lines.length - 1) frame += "\r\n";
+  });
   frame += "\x1b[J\x1b[?2026l";
   return frame;
 }
@@ -487,7 +493,7 @@ function footer(): string[] {
 }
 
 function render(): void {
-  OUT.write(renderFrame(state.rows, state.cursorPane, OUT.columns ?? 80, footer()));
+  OUT.write(renderFrame(buildDisplay(state.rows), state.cursorPane, OUT.columns ?? 80, footer()));
 }
 
 async function refresh(): Promise<void> {
