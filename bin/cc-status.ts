@@ -509,7 +509,11 @@ function render(): void {
   const { scrollTop, visible } = viewport(display, cursorIdx, bodyHeight, state.scrollTop, SCROLLOFF);
   state.scrollTop = scrollTop;
   if (state.mode === "list" && display.length > bodyHeight && f.length) {
-    const last = Math.min(display.length, scrollTop + bodyHeight);
+    // viewport() prepends a sticky header (a re-render of a line above the
+    // window) when the top row is an orphaned grouped child; that line isn't the
+    // backing row at scrollTop, so don't count it toward the position read-out.
+    const stickied = visible.length > 0 && visible[0] !== display[scrollTop];
+    const last = scrollTop + visible.length - (stickied ? 1 : 0);
     f[0] += ` · ${scrollIndicator(scrollTop + 1, last, display.length)} ▲▼`;
   }
   OUT.write(renderFrame(visible, state.cursorPane, cols, f));
