@@ -12,6 +12,8 @@ import {
   truncateMiddle,
   stripBranchPrefix,
   fitSessionLabel,
+  viewport,
+  type DisplayLine,
   type Row,
 } from "../bin/cc-status.ts";
 import type { Pane } from "../src/claude-tmux.ts";
@@ -334,4 +336,92 @@ test("trackIdle: a previously-seeded pane that goes busy then idle becomes witne
   trackIdle([row({ paneId: "%1", state: "idle" })], paneCwd, prevState, idleSince, idleWitnessed, 2000, () => null);
   expect(idleSince.get("%1")).toBe(2000);
   expect(idleWitnessed.has("%1")).toBe(true);
+});
+
+// Build a flat (ungrouped) display of N rows with pane ids %0..%N-1.
+const flatDisplay = (n: number): DisplayLine[] =>
+  Array.from({ length: n }, (_, i) => ({
+    kind: "row" as const,
+    row: row({ paneId: `%${i}`, label: `s${i}`, session: `s${i}` }),
+    grouped: false,
+  }));
+
+test("viewport: short list fits entirely, no scroll", () => {
+  const d = flatDisplay(3);
+  const { scrollTop, visible } = viewport(d, 0, 5, 0, 1);
+  expect(scrollTop).toBe(0);
+  expect(visible).toHaveLength(3);
+});
+
+test("viewport: list exactly the body height does not scroll", () => {
+  const d = flatDisplay(5);
+  const { scrollTop, visible } = viewport(d, 4, 5, 0, 1);
+  expect(scrollTop).toBe(0);
+  expect(visible).toHaveLength(5);
+});
+
+test("viewport: cursor at the top keeps scrollTop at 0", () => {
+  const { scrollTop } = viewport(flatDisplay(20), 0, 5, 0, 1);
+  expect(scrollTop).toBe(0);
+});
+
+test("viewport: scrolloff scrolls one row early", () => {
+  // bodyHeight 5, margin 1: moving the cursor to index 4 scrolls before the edge.
+  const { scrollTop } = viewport(flatDisplay(20), 4, 5, 0, 1);
+  expect(scrollTop).toBe(1);
+});
+
+test("viewport: cursor at the bottom pins the window to the end", () => {
+  const d = flatDisplay(10);
+  const { scrollTop, visible } = viewport(d, 9, 5, 0, 1);
+  expect(scrollTop).toBe(5); // clamped to max top (10 - 5)
+  expect(visible).toHaveLength(5);
+  expect((visible[4] as { row: Row }).row.paneId).toBe("%9");
+});
+
+test("viewport: tiny window degrades the margin and still shows the cursor", () => {
+  const d = flatDisplay(8);
+  const { scrollTop, visible } = viewport(d, 5, 2, 0, 1);
+  // effective margin = min(1, floor((2-1)/2)) = 0
+  expect(scrollTop).toBe(4);
+  const ids = visible.map((v) => (v as { row: Row }).row.paneId);
+  expect(ids).toContain("%5"); // cursor row is on screen
+});
+
+test("viewport: scrollTop is re-clamped down when the list shrinks", () => {
+  const { scrollTop } = viewport(flatDisplay(4), 0, 5, 5, 1);
+  expect(scrollTop).toBe(0);
+});
+
+// A grouped display: header + 3 children (w1..w3), then 2 flat rows.
+const groupedDisplay = (): DisplayLine[] => [
+  { kind: "header", session: "bp#710", count: 3, busy: 0, waiting: 0 },
+  { kind: "row", row: row({ paneId: "%1", windowIndex: "1" }), grouped: true },
+  { kind: "row", row: row({ paneId: "%2", windowIndex: "2" }), grouped: true },
+  { kind: "row", row: row({ paneId: "%3", windowIndex: "3" }), grouped: true },
+  { kind: "row", row: row({ paneId: "%4", session: "solo", label: "solo" }), grouped: false },
+  { kind: "row", row: row({ paneId: "%5", session: "zeta", label: "zeta" }), grouped: false },
+];
+
+test("viewport: orphaned grouped child gets a sticky header", () => {
+  // scrollTop lands on index 2 (a grouped child); its header at index 0 is off-screen.
+  const { scrollTop, visible } = viewport(groupedDisplay(), 3, 3, 2, 1);
+  expect(scrollTop).toBe(2);
+  expect(visible[0].kind).toBe("header");
+  expect((visible[0] as { session: string }).session).toBe("bp#710");
+  expect(visible).toHaveLength(3); // sticky header + (bodyHeight - 1) sliced lines
+});
+
+test("viewport: a visible header is not duplicated by a sticky header", () => {
+  const { scrollTop, visible } = viewport(groupedDisplay(), 0, 3, 0, 1);
+  expect(scrollTop).toBe(0);
+  expect(visible[0].kind).toBe("header");
+  expect(visible[1].kind).toBe("row"); // real header at index 0, no injected duplicate
+  expect(visible).toHaveLength(3);
+});
+
+test("viewport: a flat row at the top needs no sticky header", () => {
+  const { visible } = viewport(groupedDisplay(), 4, 2, 4, 1);
+  expect(visible[0].kind).toBe("row");
+  expect((visible[0] as { row: Row }).row.paneId).toBe("%4");
 });

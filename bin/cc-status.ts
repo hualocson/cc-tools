@@ -211,6 +211,43 @@ export function buildDisplay(rows: Row[]): DisplayLine[] {
   return out;
 }
 
+/**
+ * Slice `display` to the `bodyHeight` lines that fit, following the cursor with a
+ * `margin`-row scrolloff (the view scrolls before the cursor reaches the edge).
+ * `scrollTop` is carried across frames so the window only moves when the cursor
+ * moves or the list changes. If the top visible line is a grouped child whose
+ * session header has scrolled above the window, the nearest preceding header is
+ * prepended as a sticky header (consuming one body line) so children never lose
+ * their session context. Pure; the caller persists the returned `scrollTop`.
+ */
+export function viewport(
+  display: DisplayLine[],
+  cursorIdx: number,
+  bodyHeight: number,
+  prevScrollTop: number,
+  margin: number,
+): { scrollTop: number; visible: DisplayLine[] } {
+  const h = Math.max(1, bodyHeight);
+  const maxTop = Math.max(0, display.length - h);
+  const m = Math.min(margin, Math.floor((h - 1) / 2)); // degrade margin on tiny windows
+  const cur = cursorIdx < 0 ? 0 : cursorIdx;
+
+  let scrollTop = prevScrollTop;
+  if (cur < scrollTop + m) scrollTop = cur - m;
+  if (cur > scrollTop + h - 1 - m) scrollTop = cur - h + 1 + m;
+  scrollTop = Math.max(0, Math.min(scrollTop, maxTop));
+
+  const top = display[scrollTop];
+  if (top && top.kind === "row" && top.grouped) {
+    let hi = scrollTop - 1;
+    while (hi >= 0 && display[hi].kind !== "header") hi--;
+    if (hi >= 0) {
+      return { scrollTop, visible: [display[hi], ...display.slice(scrollTop, scrollTop + h - 1)] };
+    }
+  }
+  return { scrollTop, visible: display.slice(scrollTop, scrollTop + h) };
+}
+
 const HEADER = `  ${"SESSION".padEnd(SESS_W)} ${"STATE".padEnd(STATE_W)} ${"VER".padEnd(VER_W)} TITLE`;
 
 /**
