@@ -19,6 +19,25 @@ export interface Pane {
   windowIndex: string;
 }
 
+/** A worktree's git working-tree status: changed-file count and ahead/behind base. */
+export interface GitState {
+  dirty: number; // count of `git status --porcelain` entries (staged + unstaged + untracked)
+  ahead: number; // commits on HEAD not in the base branch (main/master)
+  behind: number; // commits on the base branch not in HEAD
+}
+
+/**
+ * Compact "✎N ↑A ↓B" read-out, each field shown only when non-zero, "" when clean
+ * and level with the base. The ✎ is U+270E, ↑ U+2191, ↓ U+2193. Pure.
+ */
+export function formatGitState(g: GitState): string {
+  const parts: string[] = [];
+  if (g.dirty > 0) parts.push(`✎${g.dirty}`);
+  if (g.ahead > 0) parts.push(`↑${g.ahead}`);
+  if (g.behind > 0) parts.push(`↓${g.behind}`);
+  return parts.join(" ");
+}
+
 /** A user-facing error: tools print its message with their name and exit 1. */
 export class CcError extends Error {}
 

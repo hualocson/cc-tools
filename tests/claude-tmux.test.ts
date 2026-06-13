@@ -2,7 +2,7 @@
 // Creates throwaway tmux sessions (named cctest-*) and tears them down after.
 
 import { afterAll, expect, test } from "bun:test";
-import { capturePane, ccPaste, classifyState, formatElapsed, isClaudeCmd, isWaitingPrompt, newestJsonlMtime, paneIsIdle, resolveTarget, tmux, claudePanes, selfPane, ambiguousSessionError, previewPopupArgs, transcriptDir, type Pane } from "../src/claude-tmux.ts";
+import { capturePane, ccPaste, classifyState, formatElapsed, formatGitState, isClaudeCmd, isWaitingPrompt, newestJsonlMtime, paneIsIdle, resolveTarget, tmux, claudePanes, selfPane, ambiguousSessionError, previewPopupArgs, transcriptDir, type GitState, type Pane } from "../src/claude-tmux.ts";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
@@ -443,4 +443,21 @@ test("formatRow: a grouped fresh idle row colors the STATE segment green", () =>
   const r: Row = { ...row("%1", "idle"), fresh: true, timer: null };
   const [l1] = formatRow(r, false, 80, true); // grouped child row
   expect(l1).toContain("\x1b[32m\u{F04B2} idle");
+});
+
+test("formatGitState: clean tree level with base renders empty", () => {
+  expect(formatGitState({ dirty: 0, ahead: 0, behind: 0 })).toBe("");
+});
+
+test("formatGitState: dirty only", () => {
+  expect(formatGitState({ dirty: 3, ahead: 0, behind: 0 })).toBe("✎3");
+});
+
+test("formatGitState: ahead only / behind only", () => {
+  expect(formatGitState({ dirty: 0, ahead: 2, behind: 0 })).toBe("↑2");
+  expect(formatGitState({ dirty: 0, ahead: 0, behind: 1 })).toBe("↓1");
+});
+
+test("formatGitState: dirty + ahead + behind, in that order", () => {
+  expect(formatGitState({ dirty: 3, ahead: 2, behind: 1 })).toBe("✎3 ↑2 ↓1");
 });
