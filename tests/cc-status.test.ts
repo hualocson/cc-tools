@@ -32,34 +32,56 @@ const row = (over: Partial<Row> = {}): Row => ({
   ...over,
 });
 
-test("formatRow: selected row is bold-cyan, marked, and resets at the end", () => {
-  const line = formatRow(row(), true, 80);
-  expect(line).toContain("\x1b[1;36m"); // bold + cyan
-  expect(line).toContain("▸ ");
-  expect(line.endsWith("\x1b[0m")).toBe(true); // reset before the row's clear-to-EOL
-  expect(line).toContain("○ idle");
-  expect(line).toContain("bp#710");
+test("formatRow: selected row is bold-cyan on both lines, marked", () => {
+  const [l1, l2] = formatRow(row(), true, 80);
+  expect(l1).toContain("\x1b[1;36m"); // bold + cyan
+  expect(l1).toContain("▸ ");
+  expect(l1).toContain("○ idle");
+  expect(l1).toContain("bp#710");
+  expect(l2).toContain("\x1b[1;36m"); // line 2 also cyan when selected
+  expect(l1.endsWith("\x1b[0m")).toBe(true);
 });
 
-test("formatRow: an unselected row carries no color codes", () => {
-  const line = formatRow(row(), false, 80);
-  expect(line.startsWith("  ")).toBe(true);
-  expect(line).not.toContain("\x1b[");
+test("formatRow: an unselected row's line 1 carries no color codes", () => {
+  const [l1] = formatRow(row(), false, 80);
+  expect(l1.startsWith("  ")).toBe(true);
+  expect(l1).not.toContain("\x1b[");
 });
 
-test("formatRow: a busy row shows the timer", () => {
-  const line = formatRow(row({ state: "busy", timer: "53s" }), false, 80);
-  expect(line.startsWith("  ")).toBe(true);
-  expect(line).toContain("● busy 53s");
+test("formatRow: line 2 is dim and holds the title and version", () => {
+  const [, l2] = formatRow(row({ title: "review", ver: "2.1.170" }), false, 80);
+  expect(l2).toContain("\x1b[2m"); // dim
+  expect(l2).toContain("review");
+  expect(l2).toContain("2.1.170");
 });
 
-test("formatRow: the calling session is tagged (you)", () => {
-  expect(formatRow(row({ isSelf: true }), false, 80)).toContain("(you)");
+test("formatRow: a busy row shows the timer on line 1", () => {
+  const [l1] = formatRow(row({ state: "busy", timer: "53s" }), false, 80);
+  expect(l1).toContain("● busy 53s");
 });
 
-test("formatRow: a row never exceeds the column width", () => {
-  const line = formatRow(row({ title: "x".repeat(200) }), false, 40);
-  expect([...line].length).toBeLessThanOrEqual(40);
+test("formatRow: a busy row colors only the STATE segment blue", () => {
+  const [l1] = formatRow(row({ state: "busy", timer: "53s" }), false, 80);
+  expect(l1).toContain("\x1b[34m● busy 53s"); // blue inserted right before STATE
+  expect(l1).toContain("\x1b[0m");
+  expect(l1).not.toContain("\x1b[1;36m"); // not selected
+});
+
+test("formatRow: a selected busy row is whole-line cyan, no blue", () => {
+  const [l1] = formatRow(row({ state: "busy", timer: "53s" }), true, 80);
+  expect(l1).toContain("\x1b[1;36m"); // bold cyan
+  expect(l1).not.toContain("\x1b[34m"); // blue never applied when selected
+});
+
+test("formatRow: the calling session is tagged (you) on line 2", () => {
+  const [, l2] = formatRow(row({ isSelf: true }), false, 80);
+  expect(l2).toContain("(you)");
+});
+
+test("formatRow: neither line exceeds the column width", () => {
+  const [l1, l2] = formatRow(row({ title: "x".repeat(200), label: "y".repeat(200) }), false, 40);
+  expect([...l1.replace(/\x1b\[[0-9;]*m/g, "")].length).toBeLessThanOrEqual(40);
+  expect([...l2.replace(/\x1b\[[0-9;]*m/g, "")].length).toBeLessThanOrEqual(40);
 });
 
 test("renderFrame: wraps the frame in synchronized output and homes the cursor", () => {
@@ -154,18 +176,18 @@ test("formatHeader: bold session summary", () => {
 });
 
 test("formatRow grouped: child shows window index, indented, no session name", () => {
-  const line = formatRow(row({ windowIndex: "2", state: "busy", timer: "53s" }), false, 80, true);
-  expect(line.startsWith("    ")).toBe(true); // 2-space indent + 2-space (unselected) marker
-  expect(line).toContain("w2");
-  expect(line).toContain("● busy 53s");
-  expect(line).not.toContain("bp#710"); // the session name lives in the header
+  const [l1] = formatRow(row({ windowIndex: "2", state: "busy", timer: "53s" }), false, 80, true);
+  expect(l1.startsWith("    ")).toBe(true); // 2-space indent + 2-space (unselected) marker
+  expect(l1).toContain("w2");
+  expect(l1).toContain("● busy 53s");
+  expect(l1).not.toContain("bp#710"); // the session name lives in the header
 });
 
 test("formatRow grouped + selected: bold-cyan with the marker on the child", () => {
-  const line = formatRow(row({ windowIndex: "1" }), true, 80, true);
-  expect(line).toContain("\x1b[1;36m");
-  expect(line).toContain("▸ w1");
-  expect(line.endsWith("\x1b[0m")).toBe(true);
+  const [l1] = formatRow(row({ windowIndex: "1" }), true, 80, true);
+  expect(l1).toContain("\x1b[1;36m");
+  expect(l1).toContain("▸ w1");
+  expect(l1.endsWith("\x1b[0m")).toBe(true);
 });
 
 test("buildDisplay: singletons produce no headers", () => {
@@ -281,10 +303,10 @@ test("fitSessionLabel: splits on the first -- only", () => {
 });
 
 test("formatRow: a flat convention label shows the gapped key and stripped branch", () => {
-  const line = formatRow(row({ session: "bp#712--dev-chore-enhance-spec-721", label: "bp#712--dev-chore-enhance-spec-721" }), false, 80);
-  expect(line).toContain("bp#712  enhance-spec-721");
-  expect(line).not.toContain("dev-chore");
-  expect(line).not.toContain("--");
+  const [l1] = formatRow(row({ session: "bp#712--dev-chore-enhance-spec-721", label: "bp#712--dev-chore-enhance-spec-721" }), false, 80);
+  expect(l1).toContain("bp#712  enhance-spec-721");
+  expect(l1).not.toContain("dev-chore");
+  expect(l1).not.toContain("--");
 });
 
 test("formatHeader: the session name is key-protected and branch-stripped", () => {
@@ -357,51 +379,41 @@ const flatDisplay = (n: number): DisplayLine[] =>
     grouped: false,
   }));
 
-test("viewport: short list fits entirely, no scroll", () => {
-  const d = flatDisplay(3);
-  const { scrollTop, visible } = viewport(d, 0, 5, 0, 1);
+test("viewport: short list fits entirely (3 rows in 6 lines)", () => {
+  const { scrollTop, visible } = viewport(flatDisplay(3), 0, 6, 0, 1);
   expect(scrollTop).toBe(0);
   expect(visible).toHaveLength(3);
 });
 
-test("viewport: list exactly the body height does not scroll", () => {
-  const d = flatDisplay(5);
-  const { scrollTop, visible } = viewport(d, 4, 5, 0, 1);
+test("viewport: packs whole rows only, never a half row", () => {
+  // bodyHeight 5 fits two 2-line rows (4 lines); the 5th line stays empty.
+  const { scrollTop, visible } = viewport(flatDisplay(10), 0, 5, 0, 1);
   expect(scrollTop).toBe(0);
-  expect(visible).toHaveLength(5);
+  expect(visible).toHaveLength(2);
 });
 
 test("viewport: cursor at the top keeps scrollTop at 0", () => {
-  const { scrollTop } = viewport(flatDisplay(20), 0, 5, 0, 1);
+  const { scrollTop } = viewport(flatDisplay(20), 0, 8, 0, 1);
   expect(scrollTop).toBe(0);
 });
 
 test("viewport: scrolloff scrolls one row early", () => {
-  // bodyHeight 5, margin 1: moving the cursor to index 4 scrolls before the edge.
-  const { scrollTop } = viewport(flatDisplay(20), 4, 5, 0, 1);
+  // bodyHeight 8 fits four 2-line rows; margin 1 scrolls as the cursor reaches row 3.
+  const { scrollTop } = viewport(flatDisplay(20), 3, 8, 0, 1);
   expect(scrollTop).toBe(1);
 });
 
 test("viewport: cursor at the bottom pins the window to the end", () => {
-  const d = flatDisplay(10);
-  const { scrollTop, visible } = viewport(d, 9, 5, 0, 1);
-  expect(scrollTop).toBe(5); // clamped to max top (10 - 5)
-  expect(visible).toHaveLength(5);
-  expect((visible[4] as { row: Row }).row.paneId).toBe("%9");
+  const { scrollTop, visible } = viewport(flatDisplay(10), 9, 5, 0, 1);
+  expect(scrollTop).toBe(8);
+  expect(visible).toHaveLength(2);
+  expect((visible[1] as { row: Row }).row.paneId).toBe("%9");
 });
 
-test("viewport: tiny window degrades the margin and still shows the cursor", () => {
-  const d = flatDisplay(8);
-  const { scrollTop, visible } = viewport(d, 5, 2, 0, 1);
-  // effective margin = min(1, floor((2-1)/2)) = 0
-  expect(scrollTop).toBe(4);
-  const ids = visible.map((v) => (v as { row: Row }).row.paneId);
-  expect(ids).toContain("%5"); // cursor row is on screen
-});
-
-test("viewport: scrollTop is re-clamped down when the list shrinks", () => {
-  const { scrollTop } = viewport(flatDisplay(4), 0, 5, 5, 1);
+test("viewport: scrollTop re-clamped down when the list shrinks", () => {
+  const { scrollTop, visible } = viewport(flatDisplay(4), 0, 8, 5, 1);
   expect(scrollTop).toBe(0);
+  expect(visible).toHaveLength(4);
 });
 
 // A grouped display: header + 3 children (w1..w3), then 2 flat rows.
@@ -414,29 +426,55 @@ const groupedDisplay = (): DisplayLine[] => [
   { kind: "row", row: row({ paneId: "%5", session: "zeta", label: "zeta" }), grouped: false },
 ];
 
-test("viewport: orphaned grouped child gets a sticky header", () => {
-  // scrollTop lands on index 2 (a grouped child); its header at index 0 is off-screen.
-  const { scrollTop, visible } = viewport(groupedDisplay(), 3, 3, 2, 1);
+test("viewport: orphaned grouped child gets a sticky header (1 line)", () => {
+  // groupedDisplay: [header, w1, w2, w3, flat4, flat5]; land scrollTop on w2 (index 2).
+  const { scrollTop, visible } = viewport(groupedDisplay(), 2, 5, 2, 1);
   expect(scrollTop).toBe(2);
   expect(visible[0].kind).toBe("header");
   expect((visible[0] as { session: string }).session).toBe("bp#710");
-  expect(visible).toHaveLength(3); // sticky header + (bodyHeight - 1) sliced lines
+  expect(visible).toHaveLength(3); // header(1) + w2(2) = 5 lines, w3 trimmed
+  expect((visible[1] as { row: Row }).row.paneId).toBe("%2");
 });
 
-test("viewport: a visible header is not duplicated by a sticky header", () => {
-  const { scrollTop, visible } = viewport(groupedDisplay(), 0, 3, 0, 1);
+test("viewport: a visible header is not duplicated", () => {
+  const { scrollTop, visible } = viewport(groupedDisplay(), 0, 5, 0, 1);
   expect(scrollTop).toBe(0);
   expect(visible[0].kind).toBe("header");
-  expect(visible[1].kind).toBe("row"); // real header at index 0, no injected duplicate
-  expect(visible).toHaveLength(3);
+  expect(visible[1].kind).toBe("row");
 });
 
 test("viewport: a flat row at the top needs no sticky header", () => {
-  const { visible } = viewport(groupedDisplay(), 4, 2, 4, 1);
+  const { scrollTop, visible } = viewport(groupedDisplay(), 5, 4, 4, 1);
+  expect(scrollTop).toBe(4);
   expect(visible[0].kind).toBe("row");
   expect((visible[0] as { row: Row }).row.paneId).toBe("%4");
 });
 
+test("viewport: empty list yields no visible items", () => {
+  const { scrollTop, visible } = viewport([], -1, 8, 0, 1);
+  expect(scrollTop).toBe(0);
+  expect(visible).toHaveLength(0);
+});
+
 test("scrollIndicator: formats the 1-based window position", () => {
   expect(scrollIndicator(12, 28, 40)).toBe("12–28/40");
+});
+
+test("formatRow: git status sits just left of STATE on line 1", () => {
+  const [l1] = formatRow(row({ state: "busy", timer: "5s", git: { dirty: 3, ahead: 2, behind: 0 } }), false, 80);
+  expect(l1).toContain("✎3 ↑2");
+  expect(l1.indexOf("✎3")).toBeLessThan(l1.indexOf("● busy")); // git precedes STATE
+});
+
+test("formatRow: a clean git state shows no git glyphs", () => {
+  const [l1] = formatRow(row({ git: { dirty: 0, ahead: 0, behind: 0 } }), false, 80);
+  expect(l1).not.toContain("✎");
+  expect(l1).not.toContain("↑");
+});
+
+test("formatRow: a fresh idle row with git still greens only the STATE segment", () => {
+  const r = row({ state: "idle", fresh: true, timer: null, git: { dirty: 1, ahead: 0, behind: 0 } });
+  const [l1] = formatRow(r, false, 80);
+  expect(l1).toContain("\x1b[32m\u{F04B2} idle"); // green still lands on STATE, not git
+  expect(l1).toContain("✎1");
 });

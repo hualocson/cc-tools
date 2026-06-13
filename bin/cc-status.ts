@@ -8,6 +8,9 @@ import {
   claudePanes,
   classifyState,
   formatElapsed,
+  formatGitState,
+  gitState,
+  type GitState,
   livePreview,
   newestTranscriptMtime,
   type Pane,
@@ -34,12 +37,10 @@ export interface Row {
   title: string;
   isSelf: boolean;
   label: string; // SESSION column text; gets a ⟨w<n>⟩ suffix when the session repeats
+  git?: GitState | null; // worktree git status, set in refresh() from the cache; undefined/null = none
 }
 
 const SESS_W = 38;
-const STATE_W = 16;
-const VER_W = 8;
-const STATE_COL = 2 + SESS_W + 1; // codepoint index where the STATE column starts (marker + name + separator)
 
 // ─── idle-timer display tunables ────────────────────────────────────────────
 // Everything governing how an idle row's elapsed time is shown. All three here.
@@ -47,8 +48,10 @@ const IDLE_TIMER_THRESHOLD_MS = 10_000; // < this: an idle row shows no number y
 const IDLE_FRESH_WINDOW_MS = 5 * 60_000; // < this: row is "just finished" (green STATE column)
 const IDLE_COARSE_AFTER_MS = 10 * 60_000; // ≥ this: drop seconds from the elapsed (12m, not 12m 41s)
 const FRESH_COLOR = "\x1b[32m"; // green — STATE-column color for a freshly-idle ("just finished") row
+const BUSY_COLOR = "\x1b[34m"; // blue — STATE-column color for an actively-working row
 const FRESH_GLYPH = "\u{F04B2}"; // STATE glyph for a freshly-idle row (replaces ○; Nerd Font PUA U+F04B2)
 const SCROLLOFF = 1; // viewport: keep this many context rows past the cursor before scrolling
+const GIT_REFRESH_MS = 10_000; // git status is swept at most this often, off the render path
 
 /** Truncate to `n` display cells, marking the cut with an ellipsis. */
 function truncate(s: string, n: number): string {
@@ -137,45 +140,48 @@ export function formatHeader(h: { session: string; count: number; busy: number; 
 }
 
 /**
- * Wrap just the STATE column of an already-built, already-truncated row line in
- * `color` … reset, by codepoint position. The column starts at a fixed index
- * (the name/marker widths are constant), so this is splice-safe even after
- * truncation; if a narrow terminal truncated the column away, the line is
- * returned unchanged. The reset lands mid-line so the color never bleeds. Pure.
+ * Wrap the trailing `n` display cells of `line` in `color` … reset. STATE is the
+ * rightmost text on a row's line 1, so this colors exactly the STATE segment.
+ * No-op when `n` is out of range (a narrow terminal truncated STATE away). Pure.
  */
-export function colorStateColumn(line: string, color: string): string {
-  const chars = [...line];
-  if (chars.length <= STATE_COL) return line;
-  const end = Math.min(STATE_COL + STATE_W, chars.length);
-  return (
-    chars.slice(0, STATE_COL).join("") +
-    color +
-    chars.slice(STATE_COL, end).join("") +
-    "\x1b[0m" +
-    chars.slice(end).join("")
-  );
+export function colorTail(line: string, n: number, color: string): string {
+  const a = [...line];
+  if (n <= 0 || n > a.length) return line;
+  return a.slice(0, a.length - n).join("") + color + a.slice(a.length - n).join("") + "\x1b[0m";
 }
 
 /**
- * Render one table row, truncated to the terminal width. Pure. A grouped child
- * (grouped=true) shows "w<n>" indented 2 spaces under its session header; a flat
- * row shows the full session label. Widths line up: flat = 2(marker)+SESS_W,
- * child = 2(indent)+2(marker)+(SESS_W-2), so STATE/VER/TITLE stay column-aligned.
- * The selected row is wrapped in bold-cyan; the reset lands before renderFrame's
- * per-line clear-to-EOL, so the colour never bleeds into the next line.
+ * Render one session as TWO lines, each truncated to `cols`. Line 1: marker +
+ * SESSION label (left) + a right-aligned cluster ending in STATE. Line 2 (dim,
+ * indented 4): TITLE + " (you)" (left) + VER flush-right. A grouped child shows
+ * "w<n>" in place of the label. STATE is the rightmost text on line 1, so
+ * `colorTail` colors exactly the STATE segment. Selection wins (both lines
+ * bold-cyan); else waiting is bold-yellow on line 1, a busy row gets a blue
+ * STATE, and a witnessed-fresh idle gets a green STATE; line 2 is dim unless
+ * selected. Pure.
  */
-export function formatRow(r: Row, selected: boolean, cols: number, grouped = false): string {
+export function formatRow(r: Row, selected: boolean, cols: number, grouped = false): [string, string] {
   const marker = selected ? "▸ " : "  ";
-  const state = stateText(r.state, r.timer, r.fresh);
+  const prefix = (grouped ? "  " : "") + marker;
+  const stateLab = stateText(r.state, r.timer, r.fresh);
+  const git = r.git ? formatGitState(r.git) : "";
+  const cluster = git ? `${git}  ${stateLab}` : stateLab;
+  const clusterW = [...cluster].length;
+  const stateW = [...stateLab].length;
+  const budget = Math.max(1, cols - [...prefix].length - clusterW);
+  const ident = grouped ? fit("w" + r.windowIndex, budget) : fitSessionLabel(r.label, budget);
+  const l1 = truncate(prefix + ident + cluster, cols);
+
   const you = r.isSelf ? " (you)" : "";
-  const name = grouped
-    ? `  ${marker}${fit("w" + r.windowIndex, SESS_W - 2)}`
-    : `${marker}${fitSessionLabel(r.label, SESS_W)}`;
-  const line = truncate(`${name} ${fit(state, STATE_W)} ${fit(r.ver, VER_W)} ${r.title}${you}`, cols);
-  if (selected) return `\x1b[1;36m${line}\x1b[0m`;
-  if (r.state === "waiting") return `\x1b[1;33m${line}\x1b[0m`; // bold yellow — needs you
-  if (r.state === "idle" && r.fresh) return colorStateColumn(line, FRESH_COLOR); // just finished
-  return line; // measured idle, unknown idle, and the `· …` placeholder render normal
+  const titleBudget = Math.max(0, cols - 4 - [...r.ver].length);
+  const l2plain = truncate("    " + fit(r.title + you, titleBudget) + r.ver, cols);
+
+  if (selected) return [`\x1b[1;36m${l1}\x1b[0m`, `\x1b[1;36m${l2plain}\x1b[0m`];
+  const l2 = `\x1b[2m${l2plain}\x1b[0m`;
+  if (r.state === "waiting") return [`\x1b[1;33m${l1}\x1b[0m`, l2];
+  if (r.state === "busy") return [colorTail(l1, stateW, BUSY_COLOR), l2];
+  if (r.state === "idle" && r.fresh) return [colorTail(l1, stateW, FRESH_COLOR), l2];
+  return [l1, l2];
 }
 
 export type DisplayLine =
@@ -212,14 +218,45 @@ export function buildDisplay(rows: Row[]): DisplayLine[] {
   return out;
 }
 
+/** Physical line height of a display item: a header is 1 line, a row is 2. */
+const itemHeight = (d: DisplayLine): number => (d.kind === "header" ? 1 : 2);
+
+/** Count of whole items from `top` whose cumulative height fits in `H` (≥1 item). */
+function fitCount(display: DisplayLine[], top: number, H: number): number {
+  let used = 0, n = 0;
+  for (let i = top; i < display.length; i++) {
+    const h = itemHeight(display[i]);
+    if (n > 0 && used + h > H) break; // always keep at least the first item
+    used += h;
+    n++;
+  }
+  return n;
+}
+
+/** Do items `top..target` (inclusive) fit in `H` physical lines? */
+function rangeFits(display: DisplayLine[], top: number, target: number, H: number): boolean {
+  let used = 0;
+  for (let i = top; i <= target; i++) used += itemHeight(display[i]);
+  return used <= H;
+}
+
+/** Smallest scrollTop such that the tail (that index..end) fills, not overflows, `H`. */
+function maxScrollTop(display: DisplayLine[], H: number): number {
+  let used = 0;
+  for (let t = display.length - 1; t >= 0; t--) {
+    used += itemHeight(display[t]);
+    if (used > H) return t + 1;
+  }
+  return 0;
+}
+
 /**
- * Slice `display` to the `bodyHeight` lines that fit, following the cursor with a
- * `margin`-row scrolloff (the view scrolls before the cursor reaches the edge).
- * `scrollTop` is carried across frames so the window only moves when the cursor
- * moves or the list changes. If the top visible line is a grouped child whose
- * session header has scrolled above the window, the nearest preceding header is
- * prepended as a sticky header (consuming one body line) so children never lose
- * their session context. Pure; the caller persists the returned `scrollTop`.
+ * Slice `display` to the items that fit in `bodyHeight` PHYSICAL lines, following
+ * the cursor with a `margin`-item scrolloff. A row is a 2-line atomic item and is
+ * never split across an edge; a header is 1 line. `scrollTop` (an item index) is
+ * carried across frames. When the top visible item is a grouped child whose header
+ * scrolled above the window, the nearest preceding header is prepended (1 line) and
+ * trailing items are dropped to stay within `bodyHeight`. Pure.
  */
 export function viewport(
   display: DisplayLine[],
@@ -228,25 +265,35 @@ export function viewport(
   prevScrollTop: number,
   margin: number,
 ): { scrollTop: number; visible: DisplayLine[] } {
-  const h = Math.max(1, bodyHeight);
-  const maxTop = Math.max(0, display.length - h);
-  const m = Math.min(margin, Math.floor((h - 1) / 2)); // degrade margin on tiny windows
-  const cur = cursorIdx < 0 ? 0 : cursorIdx;
+  const H = Math.max(1, bodyHeight);
+  if (display.length === 0) return { scrollTop: 0, visible: [] };
+  const cur = Math.max(0, Math.min(cursorIdx < 0 ? 0 : cursorIdx, display.length - 1));
+  let scrollTop = Math.max(0, Math.min(prevScrollTop, display.length - 1));
 
-  let scrollTop = prevScrollTop;
-  if (cur < scrollTop + m) scrollTop = cur - m;
-  if (cur > scrollTop + h - 1 - m) scrollTop = cur - h + 1 + m;
-  scrollTop = Math.max(0, Math.min(scrollTop, maxTop));
+  // Top scrolloff: keep `margin` items above the cursor.
+  if (cur - margin < scrollTop) scrollTop = Math.max(0, cur - margin);
+
+  // Bottom scrolloff: scroll down until the cursor (+ up to `margin` trailing
+  // items) is fully visible, never scrolling the cursor itself off the top.
+  const target = Math.min(display.length - 1, cur + margin);
+  while (scrollTop < cur && !rangeFits(display, scrollTop, target, H)) scrollTop++;
+
+  // Don't over-scroll past where the tail fills the window.
+  scrollTop = Math.max(0, Math.min(scrollTop, maxScrollTop(display, H)));
+
+  let visible = display.slice(scrollTop, scrollTop + fitCount(display, scrollTop, H));
 
   const top = display[scrollTop];
   if (top && top.kind === "row" && top.grouped) {
     let hi = scrollTop - 1;
     while (hi >= 0 && display[hi].kind !== "header") hi--;
     if (hi >= 0) {
-      return { scrollTop, visible: [display[hi], ...display.slice(scrollTop, scrollTop + h - 1)] };
+      visible = [display[hi], ...visible];
+      let used = visible.reduce((s, d) => s + itemHeight(d), 0);
+      while (visible.length > 1 && used > H) used -= itemHeight(visible.pop()!);
     }
   }
-  return { scrollTop, visible: display.slice(scrollTop, scrollTop + h) };
+  return { scrollTop, visible };
 }
 
 /** A compact "first–last/total" window-position read-out for the footer. Pure. */
@@ -254,7 +301,12 @@ export function scrollIndicator(first: number, last: number, total: number): str
   return `${first}–${last}/${total}`;
 }
 
-const HEADER = `  ${"SESSION".padEnd(SESS_W)} ${"STATE".padEnd(STATE_W)} ${"VER".padEnd(VER_W)} TITLE`;
+/** The frozen column-header line: "SESSION" left, "STATE" flush-right. Pure. */
+function headerLine(cols: number): string {
+  const right = "STATE";
+  const budget = Math.max(1, cols - [...right].length);
+  return truncate(fit("  SESSION", budget) + right, cols);
+}
 
 /**
  * Render a pre-sliced viewport `visible` (already trimmed to fit, with any sticky
@@ -267,13 +319,13 @@ const HEADER = `  ${"SESSION".padEnd(SESS_W)} ${"STATE".padEnd(STATE_W)} ${"VER"
  * the string, writing is the caller's job.
  */
 export function renderFrame(visible: DisplayLine[], cursorPane: string, cols: number, footer: string[]): string {
-  const lines: string[] = [truncate(HEADER, cols)];
+  const lines: string[] = [headerLine(cols)];
   if (visible.length === 0) {
     lines.push(truncate("  no Claude sessions running", cols));
   } else {
     for (const d of visible) {
       if (d.kind === "header") lines.push(formatHeader(d, cols));
-      else lines.push(formatRow(d.row, d.row.paneId === cursorPane, cols, d.grouped));
+      else lines.push(...formatRow(d.row, d.row.paneId === cursorPane, cols, d.grouped));
     }
   }
   lines.push("");
@@ -425,6 +477,9 @@ const state = {
   idleWitnessed: new Set<string>(),
   intervalMs: 1000,
   scrollTop: 0, // viewport: index of the first visible display line, persisted across frames
+  gitCache: new Map<string, GitState | null>(), // GitState is imported in Task 5
+  gitSweepAt: 0, // epoch ms of the last git sweep
+  gitSweeping: false, // a sweep is in flight (prevents overlap)
 };
 
 const OUT = process.stdout;
@@ -508,15 +563,32 @@ function render(): void {
   const cursorIdx = display.findIndex((d) => d.kind === "row" && d.row.paneId === state.cursorPane);
   const { scrollTop, visible } = viewport(display, cursorIdx, bodyHeight, state.scrollTop, SCROLLOFF);
   state.scrollTop = scrollTop;
-  if (state.mode === "list" && display.length > bodyHeight && f.length) {
-    // viewport() prepends a sticky header (a re-render of a line above the
-    // window) when the top row is an orphaned grouped child; that line isn't the
-    // backing row at scrollTop, so don't count it toward the position read-out.
-    const stickied = visible.length > 0 && visible[0] !== display[scrollTop];
-    const last = scrollTop + visible.length - (stickied ? 1 : 0);
+  const stickied = visible.length > 0 && visible[0] !== display[scrollTop];
+  const shown = visible.length - (stickied ? 1 : 0);
+  const last = scrollTop + shown;
+  if (state.mode === "list" && f.length && (scrollTop > 0 || last < display.length)) {
     f[0] += ` · ${scrollIndicator(scrollTop + 1, last, display.length)} ▲▼`;
   }
   OUT.write(renderFrame(visible, state.cursorPane, cols, f));
+}
+
+/**
+ * Refresh the git cache for the given worktree paths, at most once per
+ * GIT_REFRESH_MS and never overlapping. Runs off the render path; repaints when
+ * done so freshly-read git state appears. Prunes cache entries for vanished paths.
+ */
+async function sweepGit(now: number, paths: string[]): Promise<void> {
+  if (state.gitSweeping || now - state.gitSweepAt < GIT_REFRESH_MS) return;
+  state.gitSweeping = true;
+  state.gitSweepAt = now;
+  try {
+    await Promise.all(paths.map(async (p) => state.gitCache.set(p, await gitState(p))));
+    const live = new Set(paths);
+    for (const k of [...state.gitCache.keys()]) if (!live.has(k)) state.gitCache.delete(k);
+  } finally {
+    state.gitSweeping = false;
+  }
+  render();
 }
 
 async function refresh(): Promise<void> {
@@ -569,6 +641,9 @@ async function refresh(): Promise<void> {
       }
     }
   }
+
+  for (const r of state.rows) r.git = state.gitCache.get(paneCwd.get(r.paneId) ?? "") ?? null;
+  void sweepGit(now, [...new Set(panes.map((p) => p.path))]);
 
   if (state.mode === "list" && !state.rows.some((r) => r.paneId === state.cursorPane)) {
     state.cursorPane = state.rows[0]?.paneId ?? "";
