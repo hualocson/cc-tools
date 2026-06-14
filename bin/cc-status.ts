@@ -89,6 +89,19 @@ export function stripBranchPrefix(branch: string): string {
   return branch.replace(BRANCH_PREFIX_RE, "");
 }
 
+const BRANCH_MAX_W = 20; // cap so a long branch can't dominate the metrics cluster
+
+/**
+ * The "⎇ <branch>" token for the dim metrics cluster, or "" when there is no
+ * branch (detached HEAD / non-git). The name is prefix-stripped (dev-<type>-) and
+ * middle-truncated to BRANCH_MAX_W so a long branch can't dominate the line. The
+ * glyph is U+2387. Pure; render only.
+ */
+export function formatBranch(branch: string | null | undefined): string {
+  if (!branch) return "";
+  return "⎇ " + truncateMiddle(stripBranchPrefix(branch), BRANCH_MAX_W);
+}
+
 /**
  * Fit a session label into exactly `width` display cells for the SESSION column.
  * Convention is `<key>--<branch>` (e.g. `bp#712--dev-chore-enhance-spec-721`).

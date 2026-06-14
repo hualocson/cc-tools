@@ -12,6 +12,7 @@ import {
   trackIdle,
   truncateMiddle,
   stripBranchPrefix,
+  formatBranch,
   fitSessionLabel,
   viewport,
   type DisplayLine,
@@ -273,6 +274,27 @@ test("stripBranchPrefix: leaves non-matching branches untouched", () => {
   expect(stripBranchPrefix("enhance-spec-721")).toBe("enhance-spec-721"); // no dev- head
   expect(stripBranchPrefix("dev-chore")).toBe("dev-chore"); // nothing after the type
   expect(stripBranchPrefix("dev-chore-")).toBe("dev-chore-"); // empty rest
+});
+
+test("formatBranch: null/empty yields no token", () => {
+  expect(formatBranch(null)).toBe("");
+  expect(formatBranch(undefined)).toBe("");
+});
+
+test("formatBranch: prefixes a plain branch with the ⎇ glyph", () => {
+  expect(formatBranch("main")).toBe("⎇ main");
+});
+
+test("formatBranch: strips the dev-<type>- prefix", () => {
+  expect(formatBranch("dev-chore-enhance-spec-721")).toBe("⎇ enhance-spec-721");
+});
+
+test("formatBranch: middle-truncates a branch past BRANCH_MAX_W (20)", () => {
+  const out = formatBranch("feature-some-really-long-branch-name");
+  expect(out.startsWith("⎇ ")).toBe(true);
+  const name = out.slice(2);          // drop "⎇ "
+  expect([...name].length).toBe(20);  // capped
+  expect(name).toContain("…");
 });
 
 test("fitSessionLabel: protects the key, gaps the --, strips dev-<type>-", () => {
