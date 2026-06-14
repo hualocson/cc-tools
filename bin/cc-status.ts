@@ -129,63 +129,123 @@ export function stateText(s: Row["state"], timer: string | null, fresh = false):
 }
 
 /**
- * A bold session-group header line, e.g. "  bp#710  (2 · 1 busy)". Pure. Indented
- * 2 spaces so the session name lines up with the flat rows' name column (which
- * sits past the 2-char selection marker).
+ * A bold session-group header, e.g. "    bp#710  ✎3 ↑2  ·  3 panes · 1 busy". It
+ * carries the worktree-level facts shared by every pane — git status and the pane
+ * count/state tally — so the grouped child lines below can stay compact. Indented 4
+ * so the session name lines up with the flat rows' name column, which sits past the
+ * 2-cell status gutter and 2-cell selection marker. Pure.
  */
-export function formatHeader(h: { session: string; count: number; busy: number; waiting: number }, cols: number): string {
-  const tally = `${h.count} · ${h.busy} busy${h.waiting ? `, ${h.waiting} waiting` : ""}`;
+export function formatHeader(
+  h: { session: string; count: number; busy: number; waiting: number; git?: GitState | null },
+  cols: number,
+): string {
+  const git = h.git ? formatGitState(h.git) : "";
+  const states = [h.busy ? `${h.busy} busy` : "", h.waiting ? `${h.waiting} waiting` : ""].filter(Boolean).join(", ");
+  const tally = `${h.count} panes${states ? " · " + states : ""}`;
   const name = fitSessionLabel(h.session, SESS_W).trimEnd();
-  return `\x1b[1m  ${truncate(`${name}  (${tally})`, cols - 2)}\x1b[0m`;
+  const head = `${name}${git ? "  " + git : ""}  ·  ${tally}`;
+  return `\x1b[1m    ${truncate(head, cols - 4)}\x1b[0m`;
 }
 
 /**
- * Wrap the trailing `n` display cells of `line` in `color` … reset. STATE is the
- * rightmost text on a row's line 1, so this colors exactly the STATE segment.
- * No-op when `n` is out of range (a narrow terminal truncated STATE away). Pure.
+ * The bare STATE glyph for the left status gutter (color applied separately):
+ * busy ●, waiting ◆, unknown ·, idle ○ — or the fresh glyph for a just-finished
+ * idle. Colored, these form a scannable vertical column down the left edge. Pure.
  */
-export function colorTail(line: string, n: number, color: string): string {
-  const a = [...line];
-  if (n <= 0 || n > a.length) return line;
-  return a.slice(0, a.length - n).join("") + color + a.slice(a.length - n).join("") + "\x1b[0m";
+function stateGlyph(s: Row["state"], fresh = false): string {
+  switch (s) {
+    case "busy":
+      return "●";
+    case "waiting":
+      return "◆";
+    case "unknown":
+      return "·";
+    default:
+      return fresh ? FRESH_GLYPH : "○";
+  }
 }
 
 /**
- * Render one session as TWO lines, each truncated to `cols`. Line 1: marker +
- * SESSION label (left) + a right-aligned cluster ending in STATE. Line 2 (dim,
- * indented 4): TITLE + " (you)" (left) + VER flush-right. A grouped child shows
- * "w<n>" in place of the label. STATE is the rightmost text on line 1, so
- * `colorTail` colors exactly the STATE segment. Selection wins (both lines
- * bold-cyan); else waiting is bold-yellow on line 1, a busy row gets a blue
- * STATE, and a witnessed-fresh idle gets a green STATE; line 2 is dim unless
- * selected. Pure.
+ * ANSI color for a row's gutter glyph: blue busy, bold-yellow waiting, green for a
+ * witnessed-fresh idle, "" (default weight) otherwise. Pure.
+ */
+function stateColor(s: Row["state"], fresh = false): string {
+  if (s === "busy") return BUSY_COLOR;
+  if (s === "waiting") return "\x1b[1;33m";
+  if (s === "idle" && fresh) return FRESH_COLOR;
+  return "";
+}
+
+/**
+ * Color line 1's leading gutter glyph and dim its trailing `metricsW`-cell metrics
+ * cluster (git + elapsed), leaving the SESSION label at default weight. The glyph
+ * is the first display cell (fixed left — never truncated, so it can't bleed); the
+ * metrics are the last `metricsW`. No-ops a part whose span truncation has eaten. Pure.
+ */
+function styleRow1(line: string, glyphColor: string, metricsW: number): string {
+  const a = [...line];
+  if (a.length === 0) return line;
+  const hasTail = metricsW > 0 && metricsW < a.length;
+  const tail = hasTail ? `\x1b[2m${a.slice(a.length - metricsW).join("")}\x1b[0m` : "";
+  const headArr = hasTail ? a.slice(0, a.length - metricsW) : a;
+  const head =
+    glyphColor && headArr.length > 0
+      ? `${glyphColor}${headArr[0]}\x1b[0m${headArr.slice(1).join("")}`
+      : headArr.join("");
+  return head + tail;
+}
+
+/**
+ * Render one session. A FLAT (single-pane) session is TWO lines: line 1 = a colored
+ * STATE glyph in a fixed left gutter + selection marker + SESSION label (left) + a
+ * right-aligned dimmed metrics cluster (git `✎↑↓` then elapsed); line 2 (dim,
+ * indented 4) = TITLE + " (you)" (left) + VER flush-right. A GROUPED child is ONE
+ * line (the empty second slot is dropped by the caller): gutter glyph + "w<n>" tag +
+ * its title (the scannable "what it's doing"), own elapsed flush-right and dimmed —
+ * git/branch/version live on the session header, not repeated per pane. Selection
+ * wins (bold-cyan); else the gutter glyph carries the state color (blue busy,
+ * bold-yellow waiting, green fresh-idle) and trailing metrics stay dim. Pure.
  */
 export function formatRow(r: Row, selected: boolean, cols: number, grouped = false): [string, string] {
-  const marker = selected ? "▸ " : "  ";
-  const prefix = (grouped ? "  " : "") + marker;
-  const stateLab = stateText(r.state, r.timer, r.fresh);
-  const git = r.git ? formatGitState(r.git) : "";
-  const cluster = git ? `${git}  ${stateLab}` : stateLab;
-  const clusterW = [...cluster].length;
-  const stateW = [...stateLab].length;
-  const budget = Math.max(1, cols - [...prefix].length - clusterW);
-  const ident = grouped ? fit("w" + r.windowIndex, budget) : fitSessionLabel(r.label, budget);
-  const l1 = truncate(prefix + ident + cluster, cols);
-
   const you = r.isSelf ? " (you)" : "";
+
+  // A grouped child renders as ONE line: gutter glyph + window tag + what it's
+  // doing (its title — the scannable text), with its own elapsed flush-right and
+  // dimmed. Git/branch live on the session header, so they're omitted here.
+  if (grouped) {
+    const lead = stateGlyph(r.state, r.fresh) + " "; // status gutter glyph at col 0
+    const marker = selected ? "▸ " : "  ";
+    const indent = "  "; // nest the child under its header
+    const win = "w" + r.windowIndex + "  ";
+    const elapsedCell = r.timer ? "  " + r.timer : "";
+    const elapsedW = [...elapsedCell].length;
+    const budget = Math.max(1, cols - [...lead].length - indent.length - [...marker].length - [...win].length - elapsedW);
+    const doing = fit((r.title || "—") + you, budget);
+    const plain = truncate(lead + indent + marker + win + doing + elapsedCell, cols);
+    if (selected) return [`\x1b[1;36m${plain}\x1b[0m`, ""];
+    return [styleRow1(plain, stateColor(r.state, r.fresh), elapsedW), ""];
+  }
+
+  const lead = stateGlyph(r.state, r.fresh) + " "; // status gutter: glyph + space (2 cells)
+  const marker = selected ? "▸ " : "  ";
+  const git = r.git ? formatGitState(r.git) : "";
+  const metrics = [git, r.timer ?? ""].filter(Boolean).join("  ");
+  const metricsCell = metrics ? "  " + metrics : ""; // 2-space min gap from the label
+  const metricsW = [...metricsCell].length;
+  const budget = Math.max(1, cols - [...lead].length - [...marker].length - metricsW);
+  const ident = fitSessionLabel(r.label, budget);
+  const l1plain = truncate(lead + marker + ident + metricsCell, cols);
+
   const titleBudget = Math.max(0, cols - 4 - [...r.ver].length);
   const l2plain = truncate("    " + fit(r.title + you, titleBudget) + r.ver, cols);
 
-  if (selected) return [`\x1b[1;36m${l1}\x1b[0m`, `\x1b[1;36m${l2plain}\x1b[0m`];
+  if (selected) return [`\x1b[1;36m${l1plain}\x1b[0m`, `\x1b[1;36m${l2plain}\x1b[0m`];
   const l2 = `\x1b[2m${l2plain}\x1b[0m`;
-  if (r.state === "waiting") return [`\x1b[1;33m${l1}\x1b[0m`, l2];
-  if (r.state === "busy") return [colorTail(l1, stateW, BUSY_COLOR), l2];
-  if (r.state === "idle" && r.fresh) return [colorTail(l1, stateW, FRESH_COLOR), l2];
-  return [l1, l2];
+  return [styleRow1(l1plain, stateColor(r.state, r.fresh), metricsW), l2];
 }
 
 export type DisplayLine =
-  | { kind: "header"; session: string; count: number; busy: number; waiting: number }
+  | { kind: "header"; session: string; count: number; busy: number; waiting: number; git?: GitState | null }
   | { kind: "row"; row: Row; grouped: boolean };
 
 /**
@@ -210,6 +270,7 @@ export function buildDisplay(rows: Row[]): DisplayLine[] {
         count: group.length,
         busy: group.filter((r) => r.state === "busy").length,
         waiting: group.filter((r) => r.state === "waiting").length,
+        git: group[0].git ?? null, // all panes share one worktree → one git status
       });
       for (const r of group) out.push({ kind: "row", row: r, grouped: true });
     }
@@ -218,8 +279,11 @@ export function buildDisplay(rows: Row[]): DisplayLine[] {
   return out;
 }
 
-/** Physical line height of a display item: a header is 1 line, a row is 2. */
-const itemHeight = (d: DisplayLine): number => (d.kind === "header" ? 1 : 2);
+/**
+ * Physical line height of a display item: a header is 1 line, a grouped child is 1
+ * (the session context lives in its header), and a flat row is 2.
+ */
+const itemHeight = (d: DisplayLine): number => (d.kind === "header" ? 1 : d.grouped ? 1 : 2);
 
 /** Count of whole items from `top` whose cumulative height fits in `H` (≥1 item). */
 function fitCount(display: DisplayLine[], top: number, H: number): number {
@@ -301,11 +365,12 @@ export function scrollIndicator(first: number, last: number, total: number): str
   return `${first}–${last}/${total}`;
 }
 
-/** The frozen column-header line: "SESSION" left, "STATE" flush-right. Pure. */
+/**
+ * The frozen column-header line: a quiet, dim "SESSION" label aligned over the
+ * name column (state now lives in the left gutter, so no flush-right STATE). Pure.
+ */
 function headerLine(cols: number): string {
-  const right = "STATE";
-  const budget = Math.max(1, cols - [...right].length);
-  return truncate(fit("  SESSION", budget) + right, cols);
+  return `\x1b[2m${truncate("  SESSION", cols)}\x1b[0m`;
 }
 
 /**
@@ -324,8 +389,13 @@ export function renderFrame(visible: DisplayLine[], cursorPane: string, cols: nu
     lines.push(truncate("  no Claude sessions running", cols));
   } else {
     for (const d of visible) {
-      if (d.kind === "header") lines.push(formatHeader(d, cols));
-      else lines.push(...formatRow(d.row, d.row.paneId === cursorPane, cols, d.grouped));
+      if (d.kind === "header") {
+        lines.push(formatHeader(d, cols));
+      } else {
+        const [l1, l2] = formatRow(d.row, d.row.paneId === cursorPane, cols, d.grouped);
+        lines.push(l1); // line 1
+        if (!d.grouped) lines.push(l2); // grouped children are one line
+      }
     }
   }
   lines.push("");
@@ -550,7 +620,7 @@ function footer(): string[] {
   }
   const busy = state.rows.filter((r) => r.state === "busy").length;
   const waiting = state.rows.filter((r) => r.state === "waiting").length;
-  const help = `${state.rows.length} sessions · ${busy} busy · ${waiting} waiting · ↑↓ select · Enter preview · g go · m message · q quit`;
+  const help = `${state.rows.length} sessions · ${busy} ● busy · ${waiting} ◆ waiting · ↑↓ move · ↵ preview · g go · m msg · q quit`;
   return [state.flash || help];
 }
 

@@ -36,15 +36,15 @@ test("formatRow: selected row is bold-cyan on both lines, marked", () => {
   const [l1, l2] = formatRow(row(), true, 80);
   expect(l1).toContain("\x1b[1;36m"); // bold + cyan
   expect(l1).toContain("▸ ");
-  expect(l1).toContain("○ idle");
+  expect(l1).toContain("○"); // idle gutter glyph
   expect(l1).toContain("bp#710");
   expect(l2).toContain("\x1b[1;36m"); // line 2 also cyan when selected
   expect(l1.endsWith("\x1b[0m")).toBe(true);
 });
 
-test("formatRow: an unselected row's line 1 carries no color codes", () => {
+test("formatRow: a quiet idle row's line 1 carries no color codes", () => {
   const [l1] = formatRow(row(), false, 80);
-  expect(l1.startsWith("  ")).toBe(true);
+  expect(l1.startsWith("○ ")).toBe(true); // status gutter glyph, default color
   expect(l1).not.toContain("\x1b[");
 });
 
@@ -55,15 +55,16 @@ test("formatRow: line 2 is dim and holds the title and version", () => {
   expect(l2).toContain("2.1.170");
 });
 
-test("formatRow: a busy row shows the timer on line 1", () => {
+test("formatRow: a busy row shows the elapsed timer on line 1", () => {
   const [l1] = formatRow(row({ state: "busy", timer: "53s" }), false, 80);
-  expect(l1).toContain("● busy 53s");
+  expect(l1).toContain("●"); // busy gutter glyph
+  expect(l1).toContain("53s"); // elapsed in the right metrics cluster
 });
 
-test("formatRow: a busy row colors only the STATE segment blue", () => {
+test("formatRow: a busy row colors the gutter glyph blue, dims the metrics", () => {
   const [l1] = formatRow(row({ state: "busy", timer: "53s" }), false, 80);
-  expect(l1).toContain("\x1b[34m● busy 53s"); // blue inserted right before STATE
-  expect(l1).toContain("\x1b[0m");
+  expect(l1).toContain("\x1b[34m●"); // blue wraps the leading gutter glyph
+  expect(l1).toContain("\x1b[2m"); // metrics cluster dimmed
   expect(l1).not.toContain("\x1b[1;36m"); // not selected
 });
 
@@ -109,7 +110,8 @@ test("renderFrame: a duplicate session renders a header and w<n> children", () =
     row({ session: "bp#710", paneId: "%2", windowIndex: "2", label: "bp#710 ⟨w2⟩" }),
   ];
   const frame = renderFrame(buildDisplay(rows), "%1", 80, []);
-  expect(frame).toContain("bp#710  (2 · 0 busy)");
+  expect(frame).toContain("bp#710");
+  expect(frame).toContain("2 panes");
   expect(frame).toContain("w1");
   expect(frame).toContain("w2");
 });
@@ -168,18 +170,26 @@ test("buildRows: duplicate sessions get a ⟨w⟩ label and sort by window", () 
   expect(rows.map((r) => r.label)).toEqual(["bp#710 ⟨w1⟩", "bp#710 ⟨w2⟩", "solo"]);
 });
 
-test("formatHeader: bold session summary", () => {
+test("formatHeader: bold session summary with pane count and state tally", () => {
   const h = formatHeader({ session: "bp#710", count: 2, busy: 1, waiting: 0 }, 80);
-  expect(h.startsWith("\x1b[1m  ")).toBe(true); // bold + 2-space indent to align with the name column
-  expect(h).toContain("bp#710  (2 · 1 busy)");
+  expect(h.startsWith("\x1b[1m    ")).toBe(true); // bold + 4-space indent: name aligns with flat rows
+  expect(h).toContain("bp#710");
+  expect(h).toContain("2 panes · 1 busy");
   expect(h.endsWith("\x1b[0m")).toBe(true);
 });
 
-test("formatRow grouped: child shows window index, indented, no session name", () => {
+test("formatHeader: carries the shared worktree git status", () => {
+  const h = formatHeader({ session: "bp#710", count: 2, busy: 0, waiting: 0, git: { dirty: 3, ahead: 2, behind: 0 } }, 80);
+  expect(h).toContain("✎3 ↑2"); // git shown once on the header, not per child
+  expect(h).toContain("2 panes");
+});
+
+test("formatRow grouped: child shows window index under the gutter, no session name", () => {
   const [l1] = formatRow(row({ windowIndex: "2", state: "busy", timer: "53s" }), false, 80, true);
-  expect(l1.startsWith("    ")).toBe(true); // 2-space indent + 2-space (unselected) marker
-  expect(l1).toContain("w2");
-  expect(l1).toContain("● busy 53s");
+  const plain = l1.replace(/\x1b\[[0-9;]*m/g, "");
+  expect(plain.startsWith("● ")).toBe(true); // status gutter glyph at the left edge
+  expect(plain).toContain("    w2"); // group-indented window id
+  expect(l1).toContain("53s");
   expect(l1).not.toContain("bp#710"); // the session name lives in the header
 });
 
@@ -203,7 +213,7 @@ test("buildDisplay: a multi-pane session gets a header then grouped children", (
     row({ session: "bp#710", paneId: "%2", windowIndex: "2", state: "busy" }),
   ];
   const d = buildDisplay(rows);
-  expect(d[0]).toEqual({ kind: "header", session: "bp#710", count: 2, busy: 1, waiting: 0 });
+  expect(d[0]).toEqual({ kind: "header", session: "bp#710", count: 2, busy: 1, waiting: 0, git: null });
   expect(d[1]).toMatchObject({ kind: "row", grouped: true });
   expect(d[2]).toMatchObject({ kind: "row", grouped: true });
   expect((d[1] as { row: Row }).row.paneId).toBe("%1"); // window order preserved
@@ -312,7 +322,7 @@ test("formatRow: a flat convention label shows the gapped key and stripped branc
 test("formatHeader: the session name is key-protected and branch-stripped", () => {
   const line = formatHeader({ session: "bp#712--dev-chore-enhance-spec-721", count: 2, busy: 1, waiting: 0 }, 80);
   expect(line).toContain("bp#712  enhance-spec-721");
-  expect(line).toContain("(2 · 1 busy)"); // tally still appended
+  expect(line).toContain("2 panes · 1 busy"); // tally still appended
   expect(line).not.toContain("dev-chore");
 });
 
@@ -427,13 +437,15 @@ const groupedDisplay = (): DisplayLine[] => [
 ];
 
 test("viewport: orphaned grouped child gets a sticky header (1 line)", () => {
-  // groupedDisplay: [header, w1, w2, w3, flat4, flat5]; land scrollTop on w2 (index 2).
+  // heights now: header 1, grouped children 1 each, flat rows 2 each.
+  // cursor on w2 (idx 2); margin 1 pulls scrollTop to idx 1 (w1), so the header
+  // at idx 0 scrolls above the window and is re-prepended sticky.
   const { scrollTop, visible } = viewport(groupedDisplay(), 2, 5, 2, 1);
-  expect(scrollTop).toBe(2);
+  expect(scrollTop).toBe(1);
   expect(visible[0].kind).toBe("header");
   expect((visible[0] as { session: string }).session).toBe("bp#710");
-  expect(visible).toHaveLength(3); // header(1) + w2(2) = 5 lines, w3 trimmed
-  expect((visible[1] as { row: Row }).row.paneId).toBe("%2");
+  expect(visible).toHaveLength(4); // sticky header(1) + w1,w2,w3 (1 each) = 5 lines; flat4 trimmed
+  expect((visible[1] as { row: Row }).row.paneId).toBe("%1");
 });
 
 test("viewport: a visible header is not duplicated", () => {
@@ -460,10 +472,12 @@ test("scrollIndicator: formats the 1-based window position", () => {
   expect(scrollIndicator(12, 28, 40)).toBe("12–28/40");
 });
 
-test("formatRow: git status sits just left of STATE on line 1", () => {
+test("formatRow: git status sits in the right metrics cluster, after the gutter", () => {
   const [l1] = formatRow(row({ state: "busy", timer: "5s", git: { dirty: 3, ahead: 2, behind: 0 } }), false, 80);
   expect(l1).toContain("✎3 ↑2");
-  expect(l1.indexOf("✎3")).toBeLessThan(l1.indexOf("● busy")); // git precedes STATE
+  const plain = l1.replace(/\x1b\[[0-9;]*m/g, "");
+  expect(plain.indexOf("●")).toBeLessThan(plain.indexOf("✎3")); // gutter glyph precedes git
+  expect(plain.indexOf("✎3")).toBeLessThan(plain.indexOf("5s")); // git precedes elapsed
 });
 
 test("formatRow: a clean git state shows no git glyphs", () => {
@@ -472,9 +486,9 @@ test("formatRow: a clean git state shows no git glyphs", () => {
   expect(l1).not.toContain("↑");
 });
 
-test("formatRow: a fresh idle row with git still greens only the STATE segment", () => {
+test("formatRow: a fresh idle row with git greens only the gutter glyph, not git", () => {
   const r = row({ state: "idle", fresh: true, timer: null, git: { dirty: 1, ahead: 0, behind: 0 } });
   const [l1] = formatRow(r, false, 80);
-  expect(l1).toContain("\x1b[32m\u{F04B2} idle"); // green still lands on STATE, not git
-  expect(l1).toContain("✎1");
+  expect(l1).toContain("\x1b[32m\u{F04B2}"); // green wraps the gutter glyph only
+  expect(l1).toContain("✎1"); // git rendered (dimmed), not greened
 });

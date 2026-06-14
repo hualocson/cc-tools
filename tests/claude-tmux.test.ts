@@ -240,8 +240,8 @@ test("formatRow: a waiting row is bold yellow on line 1", () => {
     ver: "2.1.170", title: "t", isSelf: false, label: "s",
   };
   const [l1] = formatRow(r, false, 80);
-  expect(l1).toContain("◆ waiting");
-  expect(l1).toContain("\x1b[1;33m"); // bold yellow
+  expect(l1).toContain("◆"); // waiting gutter glyph
+  expect(l1).toContain("\x1b[1;33m"); // bold yellow on the glyph
 });
 
 test("a grouped session's select-window does not move the original (invariant #2)", async () => {
@@ -410,26 +410,27 @@ test("trackIdle: idle→busy→idle starts a fresh count on the return", () => {
   expect(idleSince.get("%1")).toBe(3_000); // witnessed return → fresh now, not 100
 });
 
-test("formatRow: a fresh idle row colors only the STATE segment green, uses the fresh glyph", () => {
+test("formatRow: a fresh idle row greens the gutter glyph, uses the fresh glyph", () => {
   const r: Row = { ...row("%1", "idle"), fresh: true, timer: null };
   const [l1] = formatRow(r, false, 80);
-  expect(l1).toContain("\x1b[32m\u{F04B2} idle"); // green inserted right before the STATE text
-  expect(l1).not.toContain("○ idle");
+  expect(l1).toContain("\x1b[32m\u{F04B2}"); // green wraps the fresh gutter glyph
+  expect(l1).not.toContain("○"); // fresh glyph replaces the plain circle
   expect(l1).toContain("\x1b[0m");
   expect(l1).not.toContain("\x1b[1;36m"); // not selected
 });
 
-test("formatRow: an unknown idle row (not fresh) has no color on line 1", () => {
+test("formatRow: a quiet idle row (not fresh, no metrics) has no color on line 1", () => {
   const r: Row = { ...row("%1", "idle"), fresh: false, timer: null };
   const [l1] = formatRow(r, false, 80);
   expect(l1).not.toContain("\x1b[");
 });
 
-test("formatRow: a measured idle row (timer set) has no color on line 1", () => {
+test("formatRow: a measured idle row dims the elapsed metrics, glyph uncolored", () => {
   const r: Row = { ...row("%1", "idle"), fresh: false, timer: "2m" };
   const [l1] = formatRow(r, false, 80);
-  expect(l1).toContain("○ idle 2m");
-  expect(l1).not.toContain("\x1b[");
+  expect(l1).toContain("2m");
+  expect(l1).toContain("\x1b[2m"); // metrics cluster dimmed
+  expect(l1).not.toContain("\x1b[32m"); // not fresh → no green glyph
 });
 
 test("formatRow: a selected fresh idle row is whole-line cyan, no green", () => {
@@ -439,10 +440,10 @@ test("formatRow: a selected fresh idle row is whole-line cyan, no green", () => 
   expect(l1).not.toContain("\x1b[32m"); // green never applied when selected
 });
 
-test("formatRow: a grouped fresh idle row colors the STATE segment green", () => {
+test("formatRow: a grouped fresh idle row greens the gutter glyph", () => {
   const r: Row = { ...row("%1", "idle"), fresh: true, timer: null };
   const [l1] = formatRow(r, false, 80, true); // grouped child row
-  expect(l1).toContain("\x1b[32m\u{F04B2} idle");
+  expect(l1).toContain("\x1b[32m\u{F04B2}");
 });
 
 test("formatGitState: clean tree level with base renders empty", () => {
