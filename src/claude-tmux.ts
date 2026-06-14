@@ -19,8 +19,9 @@ export interface Pane {
   windowIndex: string;
 }
 
-/** A worktree's git working-tree status: changed-file count and ahead/behind base. */
+/** A worktree's git working-tree status: branch, changed-file count, ahead/behind base. */
 export interface GitState {
+  branch: string | null; // `git branch --show-current`; null on detached HEAD
   dirty: number; // count of `git status --porcelain` entries (staged + unstaged + untracked)
   ahead: number; // commits on HEAD not in the base branch (main/master)
   behind: number; // commits on the base branch not in HEAD
@@ -49,6 +50,9 @@ export async function gitState(path: string): Promise<GitState | null> {
   if (status === null) return null; // not a git work tree (or git missing)
   const dirty = status.split("\n").filter((l) => l.length > 0).length;
 
+  const branchOut = await run(["git", "-C", path, "branch", "--show-current"]);
+  const branch = branchOut && branchOut.trim() ? branchOut.trim() : null; // empty = detached HEAD
+
   let base: string | null = null;
   for (const b of ["main", "master"]) {
     if ((await run(["git", "-C", path, "rev-parse", "--verify", "--quiet", b])) !== null) {
@@ -66,7 +70,7 @@ export async function gitState(path: string): Promise<GitState | null> {
       ahead = Number.isFinite(a) ? a : 0;
     }
   }
-  return { dirty, ahead, behind };
+  return { branch, dirty, ahead, behind };
 }
 
 /** A user-facing error: tools print its message with their name and exit 1. */
