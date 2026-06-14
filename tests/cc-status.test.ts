@@ -110,7 +110,8 @@ test("renderFrame: a duplicate session renders a header and w<n> children", () =
     row({ session: "bp#710", paneId: "%2", windowIndex: "2", label: "bp#710 ⟨w2⟩" }),
   ];
   const frame = renderFrame(buildDisplay(rows), "%1", 80, []);
-  expect(frame).toContain("bp#710  (2 · 0 busy)");
+  expect(frame).toContain("bp#710");
+  expect(frame).toContain("2 panes");
   expect(frame).toContain("w1");
   expect(frame).toContain("w2");
 });
@@ -169,11 +170,18 @@ test("buildRows: duplicate sessions get a ⟨w⟩ label and sort by window", () 
   expect(rows.map((r) => r.label)).toEqual(["bp#710 ⟨w1⟩", "bp#710 ⟨w2⟩", "solo"]);
 });
 
-test("formatHeader: bold session summary", () => {
+test("formatHeader: bold session summary with pane count and state tally", () => {
   const h = formatHeader({ session: "bp#710", count: 2, busy: 1, waiting: 0 }, 80);
   expect(h.startsWith("\x1b[1m  ")).toBe(true); // bold + 2-space indent to align with the name column
-  expect(h).toContain("bp#710  (2 · 1 busy)");
+  expect(h).toContain("bp#710");
+  expect(h).toContain("2 panes · 1 busy");
   expect(h.endsWith("\x1b[0m")).toBe(true);
+});
+
+test("formatHeader: carries the shared worktree git status", () => {
+  const h = formatHeader({ session: "bp#710", count: 2, busy: 0, waiting: 0, git: { dirty: 3, ahead: 2, behind: 0 } }, 80);
+  expect(h).toContain("✎3 ↑2"); // git shown once on the header, not per child
+  expect(h).toContain("2 panes");
 });
 
 test("formatRow grouped: child shows window index under the gutter, no session name", () => {
@@ -205,7 +213,7 @@ test("buildDisplay: a multi-pane session gets a header then grouped children", (
     row({ session: "bp#710", paneId: "%2", windowIndex: "2", state: "busy" }),
   ];
   const d = buildDisplay(rows);
-  expect(d[0]).toEqual({ kind: "header", session: "bp#710", count: 2, busy: 1, waiting: 0 });
+  expect(d[0]).toEqual({ kind: "header", session: "bp#710", count: 2, busy: 1, waiting: 0, git: null });
   expect(d[1]).toMatchObject({ kind: "row", grouped: true });
   expect(d[2]).toMatchObject({ kind: "row", grouped: true });
   expect((d[1] as { row: Row }).row.paneId).toBe("%1"); // window order preserved
@@ -314,7 +322,7 @@ test("formatRow: a flat convention label shows the gapped key and stripped branc
 test("formatHeader: the session name is key-protected and branch-stripped", () => {
   const line = formatHeader({ session: "bp#712--dev-chore-enhance-spec-721", count: 2, busy: 1, waiting: 0 }, 80);
   expect(line).toContain("bp#712  enhance-spec-721");
-  expect(line).toContain("(2 · 1 busy)"); // tally still appended
+  expect(line).toContain("2 panes · 1 busy"); // tally still appended
   expect(line).not.toContain("dev-chore");
 });
 
@@ -429,13 +437,15 @@ const groupedDisplay = (): DisplayLine[] => [
 ];
 
 test("viewport: orphaned grouped child gets a sticky header (1 line)", () => {
-  // groupedDisplay: [header, w1, w2, w3, flat4, flat5]; land scrollTop on w2 (index 2).
+  // heights now: header 1, grouped children 1 each, flat rows 2 each.
+  // cursor on w2 (idx 2); margin 1 pulls scrollTop to idx 1 (w1), so the header
+  // at idx 0 scrolls above the window and is re-prepended sticky.
   const { scrollTop, visible } = viewport(groupedDisplay(), 2, 5, 2, 1);
-  expect(scrollTop).toBe(2);
+  expect(scrollTop).toBe(1);
   expect(visible[0].kind).toBe("header");
   expect((visible[0] as { session: string }).session).toBe("bp#710");
-  expect(visible).toHaveLength(3); // header(1) + w2(2) = 5 lines, w3 trimmed
-  expect((visible[1] as { row: Row }).row.paneId).toBe("%2");
+  expect(visible).toHaveLength(4); // sticky header(1) + w1,w2,w3 (1 each) = 5 lines; flat4 trimmed
+  expect((visible[1] as { row: Row }).row.paneId).toBe("%1");
 });
 
 test("viewport: a visible header is not duplicated", () => {
