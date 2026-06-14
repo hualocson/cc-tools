@@ -129,10 +129,11 @@ export function stateText(s: Row["state"], timer: string | null, fresh = false):
 }
 
 /**
- * A bold session-group header, e.g. "  bp#710  ✎3 ↑2  ·  3 panes · 1 busy". It
+ * A bold session-group header, e.g. "    bp#710  ✎3 ↑2  ·  3 panes · 1 busy". It
  * carries the worktree-level facts shared by every pane — git status and the pane
- * count/state tally — so the grouped child lines below can stay compact. Indented
- * 2 spaces so the name lines up with the flat rows' name column. Pure.
+ * count/state tally — so the grouped child lines below can stay compact. Indented 4
+ * so the session name lines up with the flat rows' name column, which sits past the
+ * 2-cell status gutter and 2-cell selection marker. Pure.
  */
 export function formatHeader(
   h: { session: string; count: number; busy: number; waiting: number; git?: GitState | null },
@@ -143,7 +144,7 @@ export function formatHeader(
   const tally = `${h.count} panes${states ? " · " + states : ""}`;
   const name = fitSessionLabel(h.session, SESS_W).trimEnd();
   const head = `${name}${git ? "  " + git : ""}  ·  ${tally}`;
-  return `\x1b[1m  ${truncate(head, cols - 2)}\x1b[0m`;
+  return `\x1b[1m    ${truncate(head, cols - 4)}\x1b[0m`;
 }
 
 /**

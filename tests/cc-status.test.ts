@@ -172,7 +172,7 @@ test("buildRows: duplicate sessions get a ⟨w⟩ label and sort by window", () 
 
 test("formatHeader: bold session summary with pane count and state tally", () => {
   const h = formatHeader({ session: "bp#710", count: 2, busy: 1, waiting: 0 }, 80);
-  expect(h.startsWith("\x1b[1m  ")).toBe(true); // bold + 2-space indent to align with the name column
+  expect(h.startsWith("\x1b[1m    ")).toBe(true); // bold + 4-space indent: name aligns with flat rows
   expect(h).toContain("bp#710");
   expect(h).toContain("2 panes · 1 busy");
   expect(h.endsWith("\x1b[0m")).toBe(true);
