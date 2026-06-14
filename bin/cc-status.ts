@@ -104,24 +104,16 @@ export function formatBranch(branch: string | null | undefined): string {
 
 /**
  * Fit a session label into exactly `width` display cells for the SESSION column.
- * Convention is `<key>--<branch>` (e.g. `bp#712--dev-chore-enhance-spec-721`).
- * Splits on the FIRST `--`: the key is a protected anchor (never middle-cut), the
- * `--` renders as a 2-cell gap so the key pops, and the branch is stripped of its
- * `dev-<type>-` prefix then middle-truncated to the remaining budget. A label with
- * no `--` falls back to plain whole-string middle-truncation (no key/gap, no
- * prefix strip). If the key alone overflows the field it is end-truncated so the
- * line never exceeds `width`. Always right-pads to exactly `width`. Pure; render
- * only — the underlying label string is unchanged.
+ * Convention is `<key>--<branch>` (e.g. `bp#712--dev-chore-...`). Renders the KEY
+ * only — split on the FIRST `--`, drop the branch portion (the branch is shown in
+ * the dim metrics cluster, sourced from git). A label with no `--` is rendered
+ * whole. The key is middle-truncated if it overflows and always right-padded to
+ * exactly `width`. Pure; render only — the underlying label string is unchanged.
  */
 export function fitSessionLabel(label: string, width: number): string {
   const sep = label.indexOf("--");
-  if (sep === -1) return fit(truncateMiddle(label, width), width);
-  const key = label.slice(0, sep);
-  const branch = stripBranchPrefix(label.slice(sep + 2));
-  const gap = "  ";
-  const budget = width - [...key].length - gap.length;
-  if (budget < 1) return fit(key, width); // key (+overflow) eats the whole field
-  return (key + gap + truncateMiddle(branch, budget)).padEnd(width);
+  const key = sep === -1 ? label : label.slice(0, sep);
+  return fit(truncateMiddle(key, width), width);
 }
 
 /**
@@ -152,11 +144,13 @@ export function formatHeader(
   h: { session: string; count: number; busy: number; waiting: number; git?: GitState | null },
   cols: number,
 ): string {
+  const branch = formatBranch(h.git?.branch);
   const git = h.git ? formatGitState(h.git) : "";
+  const meta = [branch, git].filter(Boolean).join("  ");
   const states = [h.busy ? `${h.busy} busy` : "", h.waiting ? `${h.waiting} waiting` : ""].filter(Boolean).join(", ");
   const tally = `${h.count} panes${states ? " · " + states : ""}`;
   const name = fitSessionLabel(h.session, SESS_W).trimEnd();
-  const head = `${name}${git ? "  " + git : ""}  ·  ${tally}`;
+  const head = `${name}${meta ? "  " + meta : ""}  ·  ${tally}`;
   return `\x1b[1m    ${truncate(head, cols - 4)}\x1b[0m`;
 }
 
@@ -211,7 +205,7 @@ function styleRow1(line: string, glyphColor: string, metricsW: number): string {
 /**
  * Render one session. A FLAT (single-pane) session is TWO lines: line 1 = a colored
  * STATE glyph in a fixed left gutter + selection marker + SESSION label (left) + a
- * right-aligned dimmed metrics cluster (git `✎↑↓` then elapsed); line 2 (dim,
+ * right-aligned dimmed metrics cluster (branch `⎇`, then git `✎↑↓`, then elapsed); line 2 (dim,
  * indented 4) = TITLE + " (you)" (left) + VER flush-right. A GROUPED child is ONE
  * line (the empty second slot is dropped by the caller): gutter glyph + "w<n>" tag +
  * its title (the scannable "what it's doing"), own elapsed flush-right and dimmed —
@@ -241,8 +235,9 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
 
   const lead = stateGlyph(r.state, r.fresh) + " "; // status gutter: glyph + space (2 cells)
   const marker = selected ? "▸ " : "  ";
+  const branch = formatBranch(r.git?.branch);
   const git = r.git ? formatGitState(r.git) : "";
-  const metrics = [git, r.timer ?? ""].filter(Boolean).join("  ");
+  const metrics = [branch, git, r.timer ?? ""].filter(Boolean).join("  ");
   const metricsCell = metrics ? "  " + metrics : ""; // 2-space min gap from the label
   const metricsW = [...metricsCell].length;
   const budget = Math.max(1, cols - [...lead].length - [...marker].length - metricsW);

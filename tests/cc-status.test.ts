@@ -297,21 +297,19 @@ test("formatBranch: middle-truncates a branch past BRANCH_MAX_W (20)", () => {
   expect(name).toContain("…");
 });
 
-test("fitSessionLabel: protects the key, gaps the --, strips dev-<type>-", () => {
+test("fitSessionLabel: convention label shows the key only, branch dropped", () => {
   const out = fitSessionLabel("bp#712--dev-chore-enhance-spec-721", 30);
-  expect([...out].length).toBe(30); // padded to exact width
-  expect(out.startsWith("bp#712  ")).toBe(true); // key intact + 2-cell gap (no literal --)
-  expect(out).toContain("enhance-spec-721"); // stripped branch fits whole here
-  expect(out).not.toContain("dev-chore");
+  expect([...out].length).toBe(30);              // padded to exact width
+  expect(out.trimEnd()).toBe("bp#712");          // key only — branch moved to metrics
+  expect(out).not.toContain("enhance-spec-721");
   expect(out).not.toContain("--");
 });
 
-test("fitSessionLabel: middle-truncates a branch that is still too long", () => {
-  const out = fitSessionLabel("bp#712--dev-chore-enhance-the-spec-number-721", 30);
-  expect([...out].length).toBe(30);
-  expect(out.startsWith("bp#712  ")).toBe(true);
-  expect(out).toContain("…");
-  expect(out.trimEnd().endsWith("721")).toBe(true); // distinguishing tail survives
+test("fitSessionLabel: a key longer than the field is middle-truncated, no overflow", () => {
+  const out = fitSessionLabel("verylongaliasname#999999--feat-x", 12);
+  expect([...out].length).toBe(12);
+  expect(out).toContain("…"); // the key itself had to be cut
+  expect(out).not.toContain("feat-x"); // branch never rendered here
 });
 
 test("fitSessionLabel: off-convention name (no --) is whole-string middle-truncated", () => {
@@ -322,28 +320,38 @@ test("fitSessionLabel: off-convention name (no --) is whole-string middle-trunca
   expect(longOut).not.toContain("  "); // no key/gap treatment on the fallback path
 });
 
-test("fitSessionLabel: a key longer than the field is end-truncated, no overflow", () => {
-  const out = fitSessionLabel("verylongaliasname#999999--feat-x", 12);
-  expect([...out].length).toBe(12);
-  expect(out).toContain("…"); // key itself had to be cut
-});
-
-test("fitSessionLabel: splits on the first -- only", () => {
+test("fitSessionLabel: splits on the first -- and keeps the key", () => {
   const out = fitSessionLabel("bp#5--dev-chore-a--b", 30);
-  expect(out.startsWith("bp#5  ")).toBe(true);
-  expect(out).toContain("a--b"); // everything after the first -- is the branch
+  expect(out.trimEnd()).toBe("bp#5");
+  expect(out).not.toContain("a--b");
 });
 
-test("formatRow: a flat convention label shows the gapped key and stripped branch", () => {
-  const [l1] = formatRow(row({ session: "bp#712--dev-chore-enhance-spec-721", label: "bp#712--dev-chore-enhance-spec-721" }), false, 80);
-  expect(l1).toContain("bp#712  enhance-spec-721");
-  expect(l1).not.toContain("dev-chore");
-  expect(l1).not.toContain("--");
+test("formatRow: flat row shows the key in the label and the branch in metrics", () => {
+  const [l1] = formatRow(
+    row({
+      session: "bp#712--dev-chore-enhance-spec-721",
+      label: "bp#712--dev-chore-enhance-spec-721",
+      git: { branch: "dev-chore-enhance-spec-721", dirty: 0, ahead: 0, behind: 0 },
+    }),
+    false,
+    80,
+  );
+  const plain = l1.replace(/\x1b\[[0-9;]*m/g, "");
+  expect(plain).toContain("bp#712");             // key in the identity column
+  expect(plain).toContain("⎇ enhance-spec-721"); // branch in the metrics cluster
+  expect(plain).not.toContain("dev-chore");
+  expect(plain.indexOf("bp#712")).toBeLessThan(plain.indexOf("⎇")); // label precedes metrics
 });
 
-test("formatHeader: the session name is key-protected and branch-stripped", () => {
-  const line = formatHeader({ session: "bp#712--dev-chore-enhance-spec-721", count: 2, busy: 1, waiting: 0 }, 80);
-  expect(line).toContain("bp#712  enhance-spec-721");
+test("formatHeader: header shows the key and the shared branch in the metrics", () => {
+  const line = formatHeader(
+    { session: "bp#712--dev-chore-enhance-spec-721", count: 2, busy: 1, waiting: 0,
+      git: { branch: "dev-chore-enhance-spec-721", dirty: 3, ahead: 2, behind: 0 } },
+    80,
+  );
+  expect(line).toContain("bp#712");
+  expect(line).toContain("⎇ enhance-spec-721");
+  expect(line).toContain("✎3 ↑2");            // git state still present
   expect(line).toContain("2 panes · 1 busy"); // tally still appended
   expect(line).not.toContain("dev-chore");
 });
