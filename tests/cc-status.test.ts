@@ -36,15 +36,15 @@ test("formatRow: selected row is bold-cyan on both lines, marked", () => {
   const [l1, l2] = formatRow(row(), true, 80);
   expect(l1).toContain("\x1b[1;36m"); // bold + cyan
   expect(l1).toContain("▸ ");
-  expect(l1).toContain("○ idle");
+  expect(l1).toContain("○"); // idle gutter glyph
   expect(l1).toContain("bp#710");
   expect(l2).toContain("\x1b[1;36m"); // line 2 also cyan when selected
   expect(l1.endsWith("\x1b[0m")).toBe(true);
 });
 
-test("formatRow: an unselected row's line 1 carries no color codes", () => {
+test("formatRow: a quiet idle row's line 1 carries no color codes", () => {
   const [l1] = formatRow(row(), false, 80);
-  expect(l1.startsWith("  ")).toBe(true);
+  expect(l1.startsWith("○ ")).toBe(true); // status gutter glyph, default color
   expect(l1).not.toContain("\x1b[");
 });
 
@@ -55,15 +55,16 @@ test("formatRow: line 2 is dim and holds the title and version", () => {
   expect(l2).toContain("2.1.170");
 });
 
-test("formatRow: a busy row shows the timer on line 1", () => {
+test("formatRow: a busy row shows the elapsed timer on line 1", () => {
   const [l1] = formatRow(row({ state: "busy", timer: "53s" }), false, 80);
-  expect(l1).toContain("● busy 53s");
+  expect(l1).toContain("●"); // busy gutter glyph
+  expect(l1).toContain("53s"); // elapsed in the right metrics cluster
 });
 
-test("formatRow: a busy row colors only the STATE segment blue", () => {
+test("formatRow: a busy row colors the gutter glyph blue, dims the metrics", () => {
   const [l1] = formatRow(row({ state: "busy", timer: "53s" }), false, 80);
-  expect(l1).toContain("\x1b[34m● busy 53s"); // blue inserted right before STATE
-  expect(l1).toContain("\x1b[0m");
+  expect(l1).toContain("\x1b[34m●"); // blue wraps the leading gutter glyph
+  expect(l1).toContain("\x1b[2m"); // metrics cluster dimmed
   expect(l1).not.toContain("\x1b[1;36m"); // not selected
 });
 
@@ -175,11 +176,12 @@ test("formatHeader: bold session summary", () => {
   expect(h.endsWith("\x1b[0m")).toBe(true);
 });
 
-test("formatRow grouped: child shows window index, indented, no session name", () => {
+test("formatRow grouped: child shows window index under the gutter, no session name", () => {
   const [l1] = formatRow(row({ windowIndex: "2", state: "busy", timer: "53s" }), false, 80, true);
-  expect(l1.startsWith("    ")).toBe(true); // 2-space indent + 2-space (unselected) marker
-  expect(l1).toContain("w2");
-  expect(l1).toContain("● busy 53s");
+  const plain = l1.replace(/\x1b\[[0-9;]*m/g, "");
+  expect(plain.startsWith("● ")).toBe(true); // status gutter glyph at the left edge
+  expect(plain).toContain("    w2"); // group-indented window id
+  expect(l1).toContain("53s");
   expect(l1).not.toContain("bp#710"); // the session name lives in the header
 });
 
@@ -460,10 +462,12 @@ test("scrollIndicator: formats the 1-based window position", () => {
   expect(scrollIndicator(12, 28, 40)).toBe("12–28/40");
 });
 
-test("formatRow: git status sits just left of STATE on line 1", () => {
+test("formatRow: git status sits in the right metrics cluster, after the gutter", () => {
   const [l1] = formatRow(row({ state: "busy", timer: "5s", git: { dirty: 3, ahead: 2, behind: 0 } }), false, 80);
   expect(l1).toContain("✎3 ↑2");
-  expect(l1.indexOf("✎3")).toBeLessThan(l1.indexOf("● busy")); // git precedes STATE
+  const plain = l1.replace(/\x1b\[[0-9;]*m/g, "");
+  expect(plain.indexOf("●")).toBeLessThan(plain.indexOf("✎3")); // gutter glyph precedes git
+  expect(plain.indexOf("✎3")).toBeLessThan(plain.indexOf("5s")); // git precedes elapsed
 });
 
 test("formatRow: a clean git state shows no git glyphs", () => {
@@ -472,9 +476,9 @@ test("formatRow: a clean git state shows no git glyphs", () => {
   expect(l1).not.toContain("↑");
 });
 
-test("formatRow: a fresh idle row with git still greens only the STATE segment", () => {
+test("formatRow: a fresh idle row with git greens only the gutter glyph, not git", () => {
   const r = row({ state: "idle", fresh: true, timer: null, git: { dirty: 1, ahead: 0, behind: 0 } });
   const [l1] = formatRow(r, false, 80);
-  expect(l1).toContain("\x1b[32m\u{F04B2} idle"); // green still lands on STATE, not git
-  expect(l1).toContain("✎1");
+  expect(l1).toContain("\x1b[32m\u{F04B2}"); // green wraps the gutter glyph only
+  expect(l1).toContain("✎1"); // git rendered (dimmed), not greened
 });
