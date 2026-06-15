@@ -41,6 +41,12 @@ state color to a fixed-left gutter glyph (`styleRow1`, always cell 0) made it
 un-bleedable. Rule: if a colored segment can be truncated, color it before truncation
 or anchor it to an edge that truncation never touches.
 
+**Measure terminal line width with `Bun.stringWidth`, never `[...s].length`.** Emoji
+(✅ 🎉) and CJK render as 2 cells but are 1 code point, so code-point math composes a
+line one cell too wide and the terminal wraps the trailing char to a new row.
+`Bun.stringWidth` returns true cell width and correctly keeps Nerd Font PUA glyphs /
+box-drawing at 1 cell. See `355f3c8`.
+
 ## Bun
 
 **A file created via an editor Write has no execute bit**, so a symlinked CLI
@@ -54,3 +60,12 @@ on the source and have the installer `chmod` linked tools.
 helper. Changing grouped-child height from 2→1 lines was a one-line edit; the generic
 helpers needed zero changes and only one hand-traced test required recomputation. When
 several functions consume the same "how big is X" fact, funnel it through one helper.
+
+## Claude Code internals
+
+**A Claude transcript `.jsonl` is append-only but ends with rewritten meta singletons
+(`last-prompt`, `ai-title`, `mode`), so the last line is frequently NOT a message.** A
+tail parser must scan backward past unknown/meta entry types to find the last
+`assistant`/`user` message. Hooks also receive `transcript_path` on stdin, which is the
+clean way to map a tmux pane to its exact transcript (no cwd-based guessing). See
+`d173377`, `6588415`.
