@@ -252,6 +252,10 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   const showPrompt = r.state === "busy" && !!r.prompt;
   const promptText = `${PROMPT_GLYPH} ${r.prompt}`;
   const actionText = ((r.doing || r.title) || "—") + you;
+  // Under a prompt the action line shows only the LIVE action — blank until this
+  // turn acts (foldTail clears `doing` on a new prompt). No title/"—" fallback
+  // here: that fallback is for prompt-less rows, where the title is the best cue.
+  const liveAction = r.doing ? r.doing + you : "";
   const dimOrCyan = (s: string) => (selected ? `\x1b[1;36m${s}\x1b[0m` : `\x1b[2m${s}\x1b[0m`);
 
   // A grouped child nests one tab past the SESSION column under its session header,
@@ -271,7 +275,7 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
       const lineA = truncate(lead + marker + nest + win + fit(promptText, budget) + elapsedCell, cols);
       // (spin || "  ") keeps a 2-cell gutter so the action aligns under the prompt
       // text even on a frame where the spinner is momentarily empty.
-      const lineB = truncate(" ".repeat(leadW) + (spin || "  ") + actionText, cols);
+      const lineB = truncate(" ".repeat(leadW) + (spin || "  ") + liveAction, cols);
       return [styleLead(lineA), dimOrCyan(lineB)];
     }
     const budget = Math.max(1, cols - leadW - spinW - elapsedW);
@@ -304,7 +308,7 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
     const promptPlain = truncate(" ".repeat(NAME_COL) + fit(promptText, promptBudget) + elapsedCell, cols);
     // Line 3: the spinner + live agent action (no elapsed — it pairs with the prompt).
     // (spin || "  ") keeps a 2-cell gutter so the action aligns under the prompt text.
-    const actionPlain = truncate(" ".repeat(NAME_COL) + (spin || "  ") + actionText, cols);
+    const actionPlain = truncate(" ".repeat(NAME_COL) + (spin || "  ") + liveAction, cols);
     return [l1, dimOrCyan(promptPlain), dimOrCyan(actionPlain)];
   }
   // Single doing-line: spinner + action, elapsed flush-right.

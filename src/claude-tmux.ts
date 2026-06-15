@@ -453,10 +453,12 @@ export function cleanPrompt(content: unknown): string {
  * user / mode entries; ignores meta (last-prompt, ai-title) and unknown types.
  * `doing` is recomputed from each assistant message: its last content block —
  * a tool_use → "<Name>  <arg>", else a text block → first non-empty line.
- * `pendingPrompt` holds the most recent typed/queued (human-originated) user
- * prompt; it persists until the next such prompt replaces it (the render layer
- * surfaces it only while the pane is busy, reverting to `doing` once idle).
- * Source "system" (task-notifications etc.) and tool_result entries leave it
+ * `pendingPrompt` holds the most recent typed/queued/slash (human-originated)
+ * user prompt; it persists until the next such prompt replaces it (the render
+ * layer surfaces it only while the pane is busy, reverting to `doing` once idle).
+ * A new human prompt also clears `doing`, so the live-action line goes blank for
+ * the idle→busy gap and only fills back in on this turn's first assistant action.
+ * Source "system" (task-notifications etc.) and tool_result entries leave both
  * unchanged.
  */
 export function foldTail(acc: TailAcc, e: any): void {
@@ -491,6 +493,10 @@ export function foldTail(acc: TailAcc, e: any): void {
     const isSlashCommand = typeof content === "string" && content.includes("<command-name>");
     if (e.promptSource === "typed" || e.promptSource === "queued" || isSlashCommand) {
       acc.pendingPrompt = cleanPrompt(content);
+      // A new turn starts: drop the prior action so a stale "doing" can't bleed in
+      // under the fresh prompt. The doing-line stays blank until this turn's first
+      // assistant message repopulates `doing`.
+      acc.doing = "";
     }
     // tool_result error counting only applies to the array (agent-loop) shape.
     if (Array.isArray(content)) {

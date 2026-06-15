@@ -821,7 +821,7 @@ test("foldTail: typed user prompt sets prompt and persists across later assistan
   foldTail(acc, { type: "user", promptSource: "typed", message: { role: "user", content: [
     { type: "text", text: "now refactor the idle clock" }] } });
   expect(accInfo(acc).prompt).toBe("now refactor the idle clock");
-  expect(accInfo(acc).doing).toBe("Edit  /x/a.ts"); // doing still the prior action
+  expect(accInfo(acc).doing).toBe(""); // a new prompt clears the prior action until this turn acts
 
   // The agent acts: doing advances, but the prompt PERSISTS for the whole turn
   // (the render layer hides it once the pane goes idle, not on the first action).
@@ -859,6 +859,30 @@ test("foldTail: a slash command (no promptSource) sets the prompt to the command
   foldTail(acc, { type: "user", message: { role: "user", content:
     "<command-name>/superpowers:writing-plans</command-name>\n<command-message>writing-plans</command-message>\n<command-args></command-args>" } });
   expect(accInfo(acc).prompt).toBe("/superpowers:writing-plans");
+});
+
+test("foldTail: a new human prompt blanks the doing-line until the next action", () => {
+  const acc = emptyTailAcc();
+  foldTail(acc, { type: "assistant", message: { role: "assistant", content: [
+    { type: "tool_use", name: "Edit", input: { file_path: "/x/a.ts" } }] } });
+  expect(accInfo(acc).doing).toBe("Edit  /x/a.ts");
+
+  // New turn: the prior action is dropped immediately so it can't bleed into it.
+  foldTail(acc, { type: "user", promptSource: "typed", message: { role: "user", content: "next task" } });
+  expect(accInfo(acc).doing).toBe("");
+
+  // Slash commands clear it too.
+  foldTail(acc, { type: "assistant", message: { role: "assistant", content: [
+    { type: "tool_use", name: "Read", input: { file_path: "/x/b.ts" } }] } });
+  expect(accInfo(acc).doing).toBe("Read  /x/b.ts");
+  foldTail(acc, { type: "user", message: { role: "user", content:
+    "<command-name>/deploy-staging</command-name>" } });
+  expect(accInfo(acc).doing).toBe("");
+
+  // The next action repopulates it.
+  foldTail(acc, { type: "assistant", message: { role: "assistant", content: [
+    { type: "tool_use", name: "Bash", input: { command: "ls" } }] } });
+  expect(accInfo(acc).doing).toBe("Bash  ls");
 });
 
 test("foldTail: system promptSource and tool_result do NOT set/clear prompt", () => {
