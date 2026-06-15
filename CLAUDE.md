@@ -79,6 +79,15 @@ working here:
   paste can't answer a menu. The monitor surfaces this as a distinct `waiting`
   state; `classifyState` returns `busy`/`waiting`/`idle` and `cc-status` adds an
   `unknown` first-frame placeholder.
+- **Hook-sourced state** is the source of truth for a pane's busy/waiting/idle
+  edge. `cc-hook <state>` (wired into `~/.claude/settings.json` by `bun run setup`)
+  stamps `@claude_state` + `@claude_state_at` on `$TMUX_PANE`; `claudePanes()`
+  reads them back in its `list-panes -F` call (`hookState`/`hookAt` per pane).
+  `reconcileState` treats the hook as base truth with two scraping corrections (a
+  visible timer/`esc to interrupt` → busy; a hook `busy` over a settled screen →
+  idle) and falls back to `classifyState` for un-hooked panes. The idle clock
+  seeds from the exact `@claude_state_at`; transcript-mtime seeding is now the
+  no-hook fallback only, and the green "just finished" glyph stays witnessed-only.
 - **Target resolution** (`resolveTarget`) order: exact session name → lookup-key
   prefix (`bp#704`) → unique substring → worktree-path fallback, which maps an
   off-convention session (a bare `710` living in `~/.worktrees/bp/710`) back to

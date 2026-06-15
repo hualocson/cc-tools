@@ -17,6 +17,8 @@ export interface Pane {
   title: string;
   path: string;
   windowIndex: string;
+  hookState?: string; // @claude_state set by cc-hook; undefined when unset (no hooks / pre-install)
+  hookAt?: number | null; // @claude_state_at as epoch MS; null when unset
 }
 
 /** A worktree's git working-tree status: branch, changed-file count, ahead/behind base. */
@@ -125,13 +127,26 @@ export async function claudePanes(): Promise<Pane[]> {
     "#{pane_title}",
     "#{pane_current_path}",
     "#{window_index}",
+    "#{@claude_state}", // pane option set by cc-hook; empty when unset
+    "#{@claude_state_at}", // unix seconds; empty when unset
   ].join("\t");
   const { stdout } = await tmux(["list-panes", "-a", "-F", fmt]);
   const panes: Pane[] = [];
   for (const line of stdout.split("\n")) {
     if (!line) continue;
-    const [session, paneId, cmd, title, path, windowIndex] = line.split("\t");
-    if (isClaudeCmd(cmd)) panes.push({ session, paneId, cmd, title, path, windowIndex });
+    const [session, paneId, cmd, title, path, windowIndex, hookState, hookAt] = line.split("\t");
+    if (!isClaudeCmd(cmd)) continue;
+    const atSec = Number(hookAt);
+    panes.push({
+      session,
+      paneId,
+      cmd,
+      title,
+      path,
+      windowIndex,
+      hookState: hookState ? hookState : undefined,
+      hookAt: hookAt && Number.isFinite(atSec) ? atSec * 1000 : null, // seconds → ms
+    });
   }
   return panes;
 }
@@ -205,6 +220,19 @@ export async function capturePane(target: string): Promise<string> {
 }
 
 /**
+ * Stamp a pane's Claude state for the live monitor. Writes two tmux PANE options
+ * on <paneId>: @claude_state (busy|waiting|idle) and @claude_state_at (unix
+ * seconds). Pane-scoped so two Claudes in one session stay distinct; the options
+ * die with the pane, so there is no stale-file cleanup. Written by cc-hook from
+ * Claude Code lifecycle hooks; read back by claudePanes.
+ */
+export async function setPaneState(paneId: string, state: string): Promise<void> {
+  const now = Math.floor(Date.now() / 1000);
+  await tmux(["set-option", "-p", "-t", paneId, "@claude_state", state]);
+  await tmux(["set-option", "-p", "-t", paneId, "@claude_state_at", String(now)]);
+}
+
+/**
  * Per-frame state classification for the live monitor. Precedence:
  *   1. "esc to interrupt" or an elapsed "(<n>s · " timer → busy (active
  *      generation never coexists with a menu).
@@ -221,6 +249,43 @@ export function classifyState(prev: string, cur: string): { state: "busy" | "wai
   if (isWaitingPrompt(cur)) return { state: "waiting", timer };
   if (prev !== cur) return { state: "busy", timer };
   return { state: "idle", timer };
+}
+
+/**
+ * Reconcile a pane's hook state (the source of truth) with live scraping. Used by
+ * the monitor when @claude_state is present; otherwise fall through to the pure
+ * scrape path. The hook is base truth, corrected for its two staleness gaps:
+ *   - a visible working line (timer / "esc to interrupt") → busy, even if the
+ *     hook still says waiting (no hook re-arms busy after a permission approval);
+ *   - hook says busy but the screen is settled (no timer, prev === cur) → idle
+ *     (a missed Stop from a crash / ctrl-c / clear).
+ * Otherwise the hook state is trusted (this is what fixes permission `waiting`).
+ * With no hook state: first frame → unknown, else classifyState(prev, cur).
+ * `prev` is the previous capture (undefined on first observation). Pure.
+ */
+export function reconcileState(
+  hookState: string | undefined,
+  prev: string | undefined,
+  cur: string,
+): { state: "busy" | "waiting" | "idle" | "unknown"; timer: string | null } {
+  // Timer parse kept in sync with classifyState (shared-helper refactor deferred).
+  const m = cur.match(/\(((?:[0-9]+h )?(?:[0-9]+m )?[0-9]+s) · /);
+  const timer = m ? m[1] : null;
+  const active = /esc to interrupt/.test(cur) || timer !== null;
+
+  if (!hookState) {
+    if (prev === undefined) return { state: "unknown", timer: null };
+    return classifyState(prev, cur);
+  }
+  if (active) return { state: "busy", timer }; // visible work wins over a stale hook
+  if (hookState === "busy") {
+    if (prev !== undefined && prev === cur) return { state: "idle", timer: null }; // missed Stop
+    return { state: "busy", timer };
+  }
+  if (hookState === "waiting") return { state: "waiting", timer };
+  if (hookState === "idle") return { state: "idle", timer };
+  // unrecognised hook value — fall back to scraping
+  return prev === undefined ? { state: "unknown", timer: null } : classifyState(prev, cur);
 }
 
 /**
@@ -320,41 +385,6 @@ export function ambiguousSessionError(session: string, panes: Pane[]): string | 
     .map((p) => `  ${p.paneId}  (window ${p.windowIndex}${p.title ? ", " + p.title : ""})`)
     .join("\n");
   return `"${session}" has ${inSession.length} Claude panes — target one precisely with its pane id:\n${list}`;
-}
-
-export interface PreviewOpts {
-  session: string;
-  windowIndex: string;
-  paneId: string;
-  label: string;
-  state: string;
-  pid: number;
-}
-
-/**
- * Build the `tmux display-popup` argv (for tmux(...)) that opens the EXACT
- * selected pane in the popup as a fully interactive, native pane. The inner shell
- * script creates a throwaway grouped session (shares windows, with an independent
- * active-window pointer so the real client's focus is undisturbed), pins it to the
- * pane's window, attaches it WRITABLE — so you drive Claude natively (scroll,
- * Ctrl+O transcript, type, send) — and kills it on detach. Detach (the tmux prefix
- * then `d`) closes the popup and returns to cc-status. Pure — unit-testable.
- */
-export function previewPopupArgs(o: PreviewOpts): string[] {
-  const tmp = `ccprev-${o.pid}-${o.paneId.replace("%", "")}`;
-  const q = (s: string) => `'${s.replace(/'/g, "'\\''")}'`; // POSIX single-quote
-  const inner = [
-    `tmux new-session -d -s ${q(tmp)} -t ${q(o.session)}`,
-    `tmux select-window -t ${q(`${tmp}:${o.windowIndex}`)}`,
-    `tmux attach -t ${q(tmp)}`,
-    `tmux kill-session -t ${q(tmp)} 2>/dev/null`,
-  ].join("; ");
-  return ["display-popup", "-w", "90%", "-h", "90%", "-T", `${o.label} · ${o.state}`, "-E", inner];
-}
-
-/** Open the interactive preview popup for a pane. Blocks until it closes. */
-export async function livePreview(opts: PreviewOpts): Promise<void> {
-  await tmux(previewPopupArgs(opts));
 }
 
 /**

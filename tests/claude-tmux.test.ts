@@ -2,11 +2,12 @@
 // Creates throwaway tmux sessions (named cctest-*) and tears them down after.
 
 import { afterAll, expect, test } from "bun:test";
-import { capturePane, ccPaste, classifyState, formatElapsed, formatGitState, gitState, isClaudeCmd, isWaitingPrompt, newestJsonlMtime, paneIsIdle, resolveTarget, tmux, claudePanes, selfPane, ambiguousSessionError, previewPopupArgs, transcriptDir, type GitState, type Pane } from "../src/claude-tmux.ts";
+import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isWaitingPrompt, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, type GitState, type Pane } from "../src/claude-tmux.ts";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
 import { buildRows, formatRow, idleTimerText, isFresh, stateText, trackIdle, type Row } from "../bin/cc-status.ts";
+import { mergeHooks } from "../scripts/install.ts";
 
 const S = `cctest-${process.pid}`;
 const created = new Set<string>();
@@ -87,6 +88,18 @@ test("capturePane returns the pane's visible text", async () => {
   expect(screen).toContain("MARKER123");
 });
 
+test("setPaneState writes @claude_state and a numeric @claude_state_at", async () => {
+  const name = await newSession("hook", "sh");
+  const paneId = (await tmux(["display-message", "-p", "-t", name, "#{pane_id}"])).stdout.trim();
+
+  await setPaneState(paneId, "waiting");
+
+  const st = (await tmux(["show-options", "-p", "-qv", "-t", paneId, "@claude_state"])).stdout.trim();
+  const at = (await tmux(["show-options", "-p", "-qv", "-t", paneId, "@claude_state_at"])).stdout.trim();
+  expect(st).toBe("waiting");
+  expect(Number(at)).toBeGreaterThan(1_700_000_000); // a plausible recent unix-seconds stamp
+});
+
 test("classifyState: working-line keyword is busy", () => {
   expect(classifyState("x", "y\nesc to interrupt\n").state).toBe("busy");
 });
@@ -117,6 +130,51 @@ test("classifyState: a static menu is waiting", () => {
 
 test("classifyState: generation outranks a menu", () => {
   expect(classifyState("x", "❯ 1. Yes\n(53s · esc to interrupt)").state).toBe("busy");
+});
+
+const BUSY_SCREEN = "doing things… (12s · esc to interrupt)";
+const IDLE_SCREEN = "> \n  ready";
+const MENU_SCREEN = "Do you want to proceed?\n❯ 1. Yes\n  2. No";
+
+test("reconcileState: no hook + first frame → unknown", () => {
+  expect(reconcileState(undefined, undefined, IDLE_SCREEN).state).toBe("unknown");
+});
+
+test("reconcileState: no hook → falls back to scrape classification", () => {
+  expect(reconcileState(undefined, IDLE_SCREEN, BUSY_SCREEN).state).toBe("busy"); // timer visible
+  expect(reconcileState(undefined, IDLE_SCREEN, IDLE_SCREEN).state).toBe("idle"); // settled
+});
+
+test("reconcileState: visible timer forces busy even when hook says waiting", () => {
+  const r = reconcileState("waiting", IDLE_SCREEN, BUSY_SCREEN);
+  expect(r.state).toBe("busy");
+  expect(r.timer).toBe("12s");
+});
+
+test("reconcileState: hook busy but settled screen downgrades to idle (missed Stop)", () => {
+  expect(reconcileState("busy", IDLE_SCREEN, IDLE_SCREEN).state).toBe("idle");
+});
+
+test("reconcileState: hook busy + moving screen stays busy", () => {
+  expect(reconcileState("busy", "frame-a", "frame-b").state).toBe("busy");
+});
+
+test("reconcileState: hook waiting is trusted with no visible menu", () => {
+  expect(reconcileState("waiting", IDLE_SCREEN, IDLE_SCREEN).state).toBe("waiting");
+});
+
+test("reconcileState: hook idle is trusted", () => {
+  expect(reconcileState("idle", IDLE_SCREEN, IDLE_SCREEN).state).toBe("idle");
+});
+
+test("reconcileState: hook present on first frame is trusted (not unknown)", () => {
+  expect(reconcileState("waiting", undefined, MENU_SCREEN).state).toBe("waiting");
+});
+
+test("reconcileState: an unrecognised hook value falls back to scraping", () => {
+  expect(reconcileState("garbage", undefined, IDLE_SCREEN).state).toBe("unknown"); // first frame
+  expect(reconcileState("garbage", IDLE_SCREEN, IDLE_SCREEN).state).toBe("idle"); // settled
+  expect(reconcileState("garbage", IDLE_SCREEN, BUSY_SCREEN).state).toBe("busy"); // timer visible
 });
 
 test("isWaitingPrompt: numbered menu cursor is waiting", () => {
@@ -154,6 +212,16 @@ test("claudePanes records the window index", async () => {
   await tmux(["kill-session", "-t", name]).catch(() => {});
 });
 
+test("claudePanes exposes hookState/hookAt fields on the Pane type", () => {
+  // Type-level guarantee + null defaults. A Pane built by hand must accept the fields.
+  const p: Pane = {
+    session: "s", paneId: "%1", cmd: "2.1.170", title: "", path: "/tmp",
+    windowIndex: "0", hookState: undefined, hookAt: null,
+  };
+  expect(p.hookState).toBeUndefined();
+  expect(p.hookAt).toBeNull();
+});
+
 test("selfPane returns a pane id or empty string", async () => {
   const p = await selfPane();
   expect(p === "" || p.startsWith("%")).toBe(true);
@@ -173,38 +241,6 @@ test("ambiguousSessionError: lists panes when a session repeats", () => {
   expect(msg).toContain("%1");
   expect(msg).toContain("%2");
   expect(msg).toContain("window 2");
-});
-
-test("previewPopupArgs builds a writable exact-pane popup argv", () => {
-  const args = previewPopupArgs({
-    session: "bp#710",
-    windowIndex: "2",
-    paneId: "%395",
-    label: "bp#710 ⟨w2⟩",
-    state: "● busy 53s",
-    pid: 50321,
-  });
-  const joined = args.join(" ");
-  expect(args[0]).toBe("display-popup");
-  expect(args).toContain("-E");
-  expect(args).toContain("bp#710 ⟨w2⟩ · ● busy 53s"); // -T title element
-  expect(joined).toContain("new-session -d -s 'ccprev-50321-395' -t 'bp#710'");
-  expect(joined).toContain("select-window -t 'ccprev-50321-395:2'");
-  expect(joined).toContain("attach -t 'ccprev-50321-395'");
-  expect(joined).not.toContain("attach -r"); // writable: a fully interactive native pane
-  expect(joined).toContain("kill-session -t 'ccprev-50321-395'");
-});
-
-test("previewPopupArgs single-quotes a session name with a quote", () => {
-  const args = previewPopupArgs({
-    session: "wei'rd",
-    windowIndex: "1",
-    paneId: "%1",
-    label: "x",
-    state: "○ idle",
-    pid: 7,
-  });
-  expect(args.join(" ")).toContain("'wei'\\''rd'");
 });
 
 test("stateText: each state maps to its marker", () => {
@@ -232,6 +268,26 @@ test("buildRows: a previously-seen menu pane is waiting", () => {
   const cur = new Map([["%9", "❯ 1. Yes"]]);
   const rows = buildRows([fakePane({ paneId: "%9" })], prev, cur, "%self");
   expect(rows[0].state).toBe("waiting");
+});
+
+test("buildRows honours hookState over the scrape diff", () => {
+  const pane: Pane = {
+    session: "s", paneId: "%9", cmd: "2.1.170", title: "", path: "/tmp",
+    windowIndex: "0", hookState: "waiting", hookAt: null,
+  };
+  const prev = new Map([["%9", "same screen"]]);
+  const cur = new Map([["%9", "same screen"]]);
+  const rows = buildRows([pane], prev, cur, "");
+  expect(rows[0].state).toBe("waiting");
+});
+
+test("buildRows with no hookState keeps the unknown-first-frame placeholder", () => {
+  const pane: Pane = {
+    session: "s", paneId: "%9", cmd: "2.1.170", title: "", path: "/tmp",
+    windowIndex: "0", hookState: undefined, hookAt: null,
+  };
+  const rows = buildRows([pane], new Map(), new Map([["%9", "hi"]]), "");
+  expect(rows[0].state).toBe("unknown");
 });
 
 test("formatRow: a waiting row is bold yellow on line 1", () => {
@@ -318,11 +374,11 @@ test("trackIdle: witnessed busy→idle seeds now; idle→busy clears", () => {
   const paneCwd = new Map([["%1", "/a"]]);
   const mtimeOf = () => 999; // must NOT be used for a witnessed transition
 
-  trackIdle([row("%1", "idle")], paneCwd, prevState, idleSince, idleWitnessed, 5_000, mtimeOf);
+  trackIdle([row("%1", "idle")], paneCwd, prevState, idleSince, idleWitnessed, 5_000, mtimeOf, () => null);
   expect(idleSince.get("%1")).toBe(5_000); // witnessed → now, not mtime
   expect(prevState.get("%1")).toBe("idle");
 
-  trackIdle([row("%1", "busy")], paneCwd, prevState, idleSince, idleWitnessed, 6_000, mtimeOf);
+  trackIdle([row("%1", "busy")], paneCwd, prevState, idleSince, idleWitnessed, 6_000, mtimeOf, () => null);
   expect(idleSince.has("%1")).toBe(false); // left idle → cleared
 });
 
@@ -335,7 +391,7 @@ test("trackIdle: already-idle on a unique cwd seeds from mtime; shared cwd does 
 
   trackIdle(
     [row("%1", "idle"), row("%2", "idle"), row("%3", "idle")],
-    paneCwd, prevState, idleSince, idleWitnessed, 9_000, mtimeOf,
+    paneCwd, prevState, idleSince, idleWitnessed, 9_000, mtimeOf, () => null,
   );
   expect(idleSince.get("%1")).toBe(1_234); // unique cwd → mtime seed
   expect(idleSince.has("%2")).toBe(false); // shared cwd → no seed
@@ -347,7 +403,7 @@ test("trackIdle: unique-cwd already-idle with no transcript stays unseeded", () 
   const idleSince = new Map<string, number>();
   const idleWitnessed = new Set<string>();
   const paneCwd = new Map([["%1", "/solo"]]);
-  trackIdle([row("%1", "idle")], paneCwd, prevState, idleSince, idleWitnessed, 9_000, () => null);
+  trackIdle([row("%1", "idle")], paneCwd, prevState, idleSince, idleWitnessed, 9_000, () => null, () => null);
   expect(idleSince.has("%1")).toBe(false);
 });
 
@@ -356,7 +412,7 @@ test("trackIdle: a seeded idle pane keeps its start across ticks", () => {
   const idleSince = new Map<string, number>([["%1", 100]]);
   const idleWitnessed = new Set<string>();
   const paneCwd = new Map([["%1", "/a"]]);
-  trackIdle([row("%1", "idle")], paneCwd, prevState, idleSince, idleWitnessed, 50_000, () => 777);
+  trackIdle([row("%1", "idle")], paneCwd, prevState, idleSince, idleWitnessed, 50_000, () => 777, () => null);
   expect(idleSince.get("%1")).toBe(100); // unchanged
 });
 
@@ -365,9 +421,45 @@ test("trackIdle: panes that vanished are forgotten", () => {
   const idleSince = new Map<string, number>([["%1", 100], ["%gone", 200]]);
   const idleWitnessed = new Set<string>();
   const paneCwd = new Map([["%1", "/a"]]);
-  trackIdle([row("%1", "idle")], paneCwd, prevState, idleSince, idleWitnessed, 50_000, () => null);
+  trackIdle([row("%1", "idle")], paneCwd, prevState, idleSince, idleWitnessed, 50_000, () => null, () => null);
   expect(prevState.has("%gone")).toBe(false);
   expect(idleSince.has("%gone")).toBe(false);
+});
+
+test("trackIdle seeds an already-idle hooked pane from hookAt, not witnessed", () => {
+  const row: Row = {
+    session: "s", paneId: "%5", windowIndex: "0", state: "idle", timer: null,
+    fresh: false, ver: "2.1.170", title: "", isSelf: false, label: "s",
+  };
+  const paneCwd = new Map([["%5", "/tmp/shared"]]);
+  const prevState = new Map<string, Row["state"]>(); // no prior frame → not witnessed
+  const idleSince = new Map<string, number>();
+  const idleWitnessed = new Set<string>();
+  const HOOK_AT = 1_000_000;
+
+  trackIdle(
+    [row], paneCwd, prevState, idleSince, idleWitnessed, 2_000_000,
+    () => null, // mtime resolver returns nothing — proves the seed came from hookAt
+    (id) => (id === "%5" ? HOOK_AT : null), // hookAt resolver
+  );
+
+  expect(idleSince.get("%5")).toBe(HOOK_AT);
+  expect(idleWitnessed.has("%5")).toBe(false);
+});
+
+test("trackIdle still witnesses a busy→idle transition (green)", () => {
+  const row: Row = {
+    session: "s", paneId: "%6", windowIndex: "0", state: "idle", timer: null,
+    fresh: false, ver: "2.1.170", title: "", isSelf: false, label: "s",
+  };
+  const prevState = new Map<string, Row["state"]>([["%6", "busy"]]);
+  const idleSince = new Map<string, number>();
+  const idleWitnessed = new Set<string>();
+
+  trackIdle([row], new Map([["%6", "/tmp"]]), prevState, idleSince, idleWitnessed, 5_000, () => null, () => 1);
+
+  expect(idleSince.get("%6")).toBe(5_000); // witnessed → exact now, not hookAt
+  expect(idleWitnessed.has("%6")).toBe(true);
 });
 
 
@@ -402,11 +494,11 @@ test("trackIdle: idle→busy→idle starts a fresh count on the return", () => {
   const idleSince = new Map<string, number>();
   const idleWitnessed = new Set<string>();
   const paneCwd = new Map([["%1", "/a"]]);
-  trackIdle([row("%1", "idle")], paneCwd, prevState, idleSince, idleWitnessed, 1_000, () => 100);
+  trackIdle([row("%1", "idle")], paneCwd, prevState, idleSince, idleWitnessed, 1_000, () => 100, () => null);
   expect(idleSince.get("%1")).toBe(100); // already-idle → mtime seed
-  trackIdle([row("%1", "busy")], paneCwd, prevState, idleSince, idleWitnessed, 2_000, () => 100);
+  trackIdle([row("%1", "busy")], paneCwd, prevState, idleSince, idleWitnessed, 2_000, () => 100, () => null);
   expect(idleSince.has("%1")).toBe(false); // went busy → cleared
-  trackIdle([row("%1", "idle")], paneCwd, prevState, idleSince, idleWitnessed, 3_000, () => 100);
+  trackIdle([row("%1", "idle")], paneCwd, prevState, idleSince, idleWitnessed, 3_000, () => 100, () => null);
   expect(idleSince.get("%1")).toBe(3_000); // witnessed return → fresh now, not 100
 });
 
@@ -521,4 +613,90 @@ test("gitState: branch is null on a detached HEAD", async () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("cc-hook writes the state of its $TMUX_PANE", async () => {
+  const name = await newSession("cchook", "sh");
+  const paneId = (await tmux(["display-message", "-p", "-t", name, "#{pane_id}"])).stdout.trim();
+
+  const proc = Bun.spawn(["bun", "bin/cc-hook.ts", "waiting"], {
+    env: { ...process.env, TMUX_PANE: paneId },
+    cwd: join(import.meta.dir, ".."),
+    stdin: new TextEncoder().encode("{}"), // hooks get JSON on stdin; cc-hook ignores it in v1
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  expect(await proc.exited).toBe(0);
+
+  const st = (await tmux(["show-options", "-p", "-qv", "-t", paneId, "@claude_state"])).stdout.trim();
+  const at = (await tmux(["show-options", "-p", "-qv", "-t", paneId, "@claude_state_at"])).stdout.trim();
+  expect(st).toBe("waiting");
+  expect(Number(at)).toBeGreaterThan(1_700_000_000); // the CLI stamps both options together
+});
+
+test("cc-hook with an invalid state arg is a no-op (exit 0, option unset)", async () => {
+  const name = await newSession("cchookbad", "sh");
+  const paneId = (await tmux(["display-message", "-p", "-t", name, "#{pane_id}"])).stdout.trim();
+
+  const proc = Bun.spawn(["bun", "bin/cc-hook.ts", "bogus"], {
+    env: { ...process.env, TMUX_PANE: paneId },
+    cwd: join(import.meta.dir, ".."),
+    stdin: new TextEncoder().encode("{}"),
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  expect(await proc.exited).toBe(0);
+
+  const st = (await tmux(["show-options", "-p", "-qv", "-t", paneId, "@claude_state"])).stdout.trim();
+  expect(st).toBe(""); // invalid arg → guard returns before stamping anything
+});
+
+test("cc-hook with no TMUX_PANE is a silent no-op (exit 0)", async () => {
+  const env = { ...process.env };
+  delete env.TMUX_PANE;
+  const proc = Bun.spawn(["bun", "bin/cc-hook.ts", "idle"], {
+    env,
+    cwd: join(import.meta.dir, ".."),
+    stdin: new TextEncoder().encode("{}"),
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  expect(await proc.exited).toBe(0);
+});
+
+test("mergeHooks adds the five cc-hook entries to empty settings", () => {
+  const { settings, added } = mergeHooks({}, "/home/u/bin/cc-hook");
+  expect(added.sort()).toEqual(["Notification", "PreToolUse", "SessionStart", "Stop", "UserPromptSubmit"]);
+  expect(settings.hooks.Stop[0].hooks[0].command).toBe("/home/u/bin/cc-hook idle");
+  expect(settings.hooks.UserPromptSubmit[0].hooks[0].command).toBe("/home/u/bin/cc-hook busy");
+  expect(settings.hooks.Notification[0].matcher).toBe("permission_prompt");
+});
+
+test("mergeHooks is idempotent — a second run adds nothing", () => {
+  const first = mergeHooks({}, "/home/u/bin/cc-hook");
+  const second = mergeHooks(first.settings, "/home/u/bin/cc-hook");
+  expect(second.added).toEqual([]);
+  expect(second.settings.hooks.Stop.length).toBe(1); // not duplicated
+});
+
+test("mergeHooks preserves an unrelated existing hook", () => {
+  const existing = {
+    hooks: { Stop: [{ matcher: "", hooks: [{ type: "command", command: "my-own-script" }] }] },
+  };
+  const { settings, added } = mergeHooks(existing, "/home/u/bin/cc-hook");
+  expect(settings.hooks.Stop.length).toBe(2); // user's entry + cc-hook entry
+  expect(settings.hooks.Stop.some((e: any) => e.hooks[0].command === "my-own-script")).toBe(true);
+  expect(added).toContain("Stop");
+});
+
+test("mergeHooks does not treat a lookalike command as already-wired", () => {
+  // A command merely containing the substring "cc-hook" (not the cc-hook tool)
+  // must NOT block wiring — the real cc-hook entry should still be added.
+  const existing = {
+    hooks: { Stop: [{ matcher: "", hooks: [{ type: "command", command: "my-cc-hook-linter run" }] }] },
+  };
+  const { settings, added } = mergeHooks(existing, "/home/u/bin/cc-hook");
+  expect(added).toContain("Stop");
+  expect(settings.hooks.Stop.length).toBe(2); // lookalike + the real cc-hook entry
+  expect(settings.hooks.Stop.some((e: any) => e.hooks[0].command === "/home/u/bin/cc-hook idle")).toBe(true);
 });

@@ -6,16 +6,16 @@ import {
   capturePane,
   ccPaste,
   claudePanes,
-  classifyState,
   formatElapsed,
   formatGitState,
   gitState,
   type GitState,
-  livePreview,
   newestTranscriptMtime,
   type Pane,
+  reconcileState,
   requireTmux,
   selfPane,
+  selfSession,
   tmux,
 } from "../src/claude-tmux.ts";
 import { emitKeypressEvents } from "node:readline";
@@ -436,18 +436,8 @@ export function buildRows(
   return panes
     .map((p) => {
       const cur = curScreens.get(p.paneId) ?? "";
-      let state: Row["state"];
-      let timer: string | null;
-      if (!prevScreens.has(p.paneId)) {
-        // First observation: one frame isn't enough to classify — show a
-        // placeholder rather than committing to a guess that flips next frame.
-        state = "unknown";
-        timer = null;
-      } else {
-        const r = classifyState(prevScreens.get(p.paneId)!, cur);
-        state = r.state;
-        timer = r.timer;
-      }
+      const prev = prevScreens.get(p.paneId); // undefined on first observation
+      const { state, timer } = reconcileState(p.hookState, prev, cur);
       const label = (counts.get(p.session) ?? 0) > 1 ? `${p.session} ⟨w${p.windowIndex}⟩` : p.session;
       return {
         session: p.session,
@@ -473,10 +463,12 @@ export function buildRows(
  * Update the cross-tick idle clock in place. For each idle pane with no recorded
  * start: a witnessed transition (prev was busy/waiting) starts at `now` and is recorded
  * in `idleWitnessed` (only these earn the green "just finished"); an
- * already-idle pane (never seen working) seeds from `mtimeOf(cwd)` ONLY when its
- * cwd holds exactly one live Claude (else newest-mtime can't disambiguate, so we
- * wait for a witnessed transition). Leaving idle clears the entry; vanished panes
- * are forgotten. Pure given the injected `mtimeOf` resolver — no disk here.
+ * already-idle pane (never seen working) seeds from the pane's exact hook
+ * timestamp (`hookAtOf`), else from `mtimeOf(cwd)` — but the mtime fallback fires
+ * ONLY when the cwd holds exactly one live Claude (else newest-mtime can't
+ * disambiguate, so we wait for a witnessed transition). Neither seed is witnessed.
+ * Leaving idle clears the entry; vanished panes are forgotten. Pure given the
+ * injected `mtimeOf`/`hookAtOf` resolvers — no disk here.
  */
 export function trackIdle(
   rows: Row[],
@@ -486,6 +478,7 @@ export function trackIdle(
   idleWitnessed: Set<string>,
   now: number,
   mtimeOf: (cwd: string) => number | null,
+  hookAtOf: (paneId: string) => number | null,
 ): void {
   const cwdCount = new Map<string, number>();
   for (const cwd of paneCwd.values()) cwdCount.set(cwd, (cwdCount.get(cwd) ?? 0) + 1);
@@ -500,11 +493,18 @@ export function trackIdle(
         if (prev === "busy" || prev === "waiting") {
           idleSince.set(r.paneId, now); // witnessed transition — exact
           idleWitnessed.add(r.paneId); // we saw it finish → earns the green "just finished"
-        } else if ((cwdCount.get(cwd) ?? 0) === 1) {
-          const m = mtimeOf(cwd); // already idle, unique cwd → seed from transcript
-          if (m !== null) idleSince.set(r.paneId, m); // seeded, NOT witnessed
+        } else {
+          // already idle (never seen working this run): prefer the exact hook
+          // timestamp; else fall back to transcript mtime, but only on a unique
+          // cwd (shared-cwd newest-mtime can't disambiguate). Neither is witnessed.
+          const at = hookAtOf(r.paneId);
+          if (at !== null) {
+            idleSince.set(r.paneId, at);
+          } else if ((cwdCount.get(cwd) ?? 0) === 1) {
+            const m = mtimeOf(cwd);
+            if (m !== null) idleSince.set(r.paneId, m);
+          }
         }
-        // shared-cwd already-idle: leave unseeded until a witnessed transition
       }
     } else {
       idleSince.delete(r.paneId);
@@ -564,17 +564,21 @@ const OUT = process.stdout;
 const IN = process.stdin;
 let timer: ReturnType<typeof setInterval> | null = null;
 let restored = false;
+// Set by --popup when launched from the `prefix + u` tmux binding, where we run
+// as a nested client inside a display-popup. Changes how Enter (jump) behaves: it
+// must switch the *parent* client and detach ourselves, not switch the popup.
+let POPUP_MODE = false;
 
 const HELP = `cc-status — live monitor + control center for Claude tmux sessions.
 
   cc-status                 open the live monitor (refreshes every 1s)
   cc-status --interval <s>  refresh every <s> seconds instead
+  cc-status --popup         running inside the 'prefix + u' tmux popup; makes
+                            Enter jump the parent terminal and close the popup
 
 In the monitor:
   ↑/↓ or k/j   move the selection
-  Enter        open the selected pane in an interactive popup — drive Claude
-               natively (scroll, Ctrl+O, type, send); detach (prefix then d) to return
-  g            switch the tmux client to the selected pane
+  Enter        switch the tmux client to the selected pane
   m            compose a message to it (Enter = newline, Ctrl-D = send, Esc = cancel)
   q / Ctrl-C   quit
 
@@ -628,7 +632,7 @@ function footer(): string[] {
   }
   const busy = state.rows.filter((r) => r.state === "busy").length;
   const waiting = state.rows.filter((r) => r.state === "waiting").length;
-  const help = `${state.rows.length} sessions · ${busy} ● busy · ${waiting} ◆ waiting · ↑↓ move · ↵ preview · g go · m msg · q quit`;
+  const help = `${state.rows.length} sessions · ${busy} ● busy · ${waiting} ◆ waiting · ↑↓ move · ↵ go · m msg · q quit`;
   return [state.flash || help];
 }
 
@@ -689,10 +693,11 @@ async function refresh(): Promise<void> {
   // then format each idle row's elapsed once it passes the threshold.
   const now = Date.now();
   const paneCwd = new Map(panes.map((p) => [p.paneId, p.path]));
+  const hookAt = new Map(panes.map((p) => [p.paneId, p.hookAt ?? null]));
   const cwdCount = new Map<string, number>();
   for (const cwd of paneCwd.values()) cwdCount.set(cwd, (cwdCount.get(cwd) ?? 0) + 1);
-  // Pre-resolve mtimes only for the panes trackIdle might seed from disk:
-  // already-idle (prev not busy/waiting), unseeded, on a unique cwd.
+  // Pre-resolve mtimes only for panes trackIdle might seed from disk:
+  // already-idle (prev not busy/waiting), unseeded, WITHOUT a hook timestamp, on a unique cwd.
   const mtimeCache = new Map<string, number | null>();
   await Promise.all(
     state.rows
@@ -700,6 +705,7 @@ async function refresh(): Promise<void> {
         if (r.state !== "idle" || state.idleSince.has(r.paneId)) return false;
         const prev = state.prevState.get(r.paneId);
         if (prev === "busy" || prev === "waiting") return false;
+        if ((hookAt.get(r.paneId) ?? null) !== null) return false; // hook timestamp wins, no disk read
         return (cwdCount.get(paneCwd.get(r.paneId) ?? "") ?? 0) === 1;
       })
       .map(async (r) => {
@@ -707,8 +713,15 @@ async function refresh(): Promise<void> {
         if (!mtimeCache.has(cwd)) mtimeCache.set(cwd, await newestTranscriptMtime(cwd));
       }),
   );
-  trackIdle(state.rows, paneCwd, state.prevState, state.idleSince, state.idleWitnessed, now, (cwd) =>
-    mtimeCache.get(cwd) ?? null,
+  trackIdle(
+    state.rows,
+    paneCwd,
+    state.prevState,
+    state.idleSince,
+    state.idleWitnessed,
+    now,
+    (cwd) => mtimeCache.get(cwd) ?? null,
+    (paneId) => hookAt.get(paneId) ?? null,
   );
   for (const r of state.rows) {
     if (r.state === "idle") {
@@ -735,6 +748,33 @@ function moveCursor(delta: number): void {
   state.cursorPane = state.rows[ni]?.paneId ?? state.cursorPane;
 }
 
+/**
+ * In --popup mode we run as a nested client inside a display-popup, so the
+ * "current" client is the popup itself. Find the real terminal to switch: the
+ * most-recently-active client NOT attached to our own (popup) session. Computed
+ * at jump time, not launch time, because the popup session persists across
+ * reattaches that may come from different terminals. Returns null if none found.
+ * (With two real terminals attached, the most recently active one wins.)
+ */
+async function parentClient(): Promise<string | null> {
+  const self = await selfSession();
+  const { stdout, code } = await tmux([
+    "list-clients",
+    "-F",
+    "#{client_name}\t#{session_name}\t#{client_activity}",
+  ]);
+  if (code !== 0) return null;
+  let best: { name: string; activity: number } | null = null;
+  for (const line of stdout.split("\n")) {
+    if (!line) continue;
+    const [name, session, activity] = line.split("\t");
+    if (session === self) continue; // skip the popup client(s) on our own session
+    const a = Number(activity) || 0;
+    if (!best || a > best.activity) best = { name, activity: a };
+  }
+  return best?.name ?? null;
+}
+
 async function jump(): Promise<void> {
   const row = state.rows.find((r) => r.paneId === state.cursorPane);
   if (!row) return;
@@ -745,44 +785,19 @@ async function jump(): Promise<void> {
   }
   await tmux(["select-window", "-t", row.paneId]);
   await tmux(["select-pane", "-t", row.paneId]);
+  if (POPUP_MODE) {
+    const parent = await parentClient();
+    if (parent) {
+      // Move the real terminal, then detach ourselves to close the popup. The
+      // detach leaves this cc-status process running in its session, so the
+      // monitor stays live and `prefix + u` reopens it instantly.
+      await tmux(["switch-client", "-c", parent, "-t", row.session]);
+      await tmux(["detach-client"]);
+      return;
+    }
+    // No parent client found (unexpected) — fall through to the default below.
+  }
   await tmux(["switch-client", "-t", row.session]);
-}
-
-async function preview(): Promise<void> {
-  const row = state.rows.find((r) => r.paneId === state.cursorPane);
-  if (!row) return;
-  if (!process.env.TMUX) {
-    state.flash = "not inside tmux — can't preview";
-    render();
-    return;
-  }
-  // Pause the data tick so we don't repaint underneath the popup.
-  if (timer) {
-    clearInterval(timer);
-    timer = null;
-  }
-  const stateLabel = stateText(row.state, row.timer, row.fresh);
-  await livePreview({
-    session: row.session,
-    windowIndex: row.windowIndex,
-    paneId: row.paneId,
-    label: row.label,
-    state: stateLabel,
-    pid: process.pid,
-  });
-  // We just drove this pane through the shared PTY, so its screen changed while
-  // the tick was paused. Diffing the frozen pre-popup frame against the post-popup
-  // screen would trip the movement backstop and show a false "busy". Re-baseline
-  // only this pane to its current screen so the next refresh diffs against a fresh
-  // frame — the row keeps its prior state and never shows the `· …` placeholder.
-  try {
-    state.prevScreens.set(row.paneId, await capturePane(row.paneId));
-  } catch {
-    // pane went away while the popup was up — leave its baseline as-is
-  }
-  // Resume the tick and repaint (the popup left the screen needing a redraw).
-  timer = setInterval(() => void refresh().catch(() => {}), state.intervalMs);
-  render();
 }
 
 async function send(): Promise<void> {
@@ -829,8 +844,6 @@ function onKey(str: string | undefined, key: { name?: string; ctrl?: boolean; me
         moveCursor(1);
         break;
       case "return":
-        return void preview();
-      case "g":
         return void jump();
       case "m":
         if (state.rows.length) {
@@ -880,14 +893,30 @@ function parseArgs(): void {
       const v = a[++i];
       if (!v || !/^[0-9]+$/.test(v)) die("--interval needs a whole number of seconds");
       state.intervalMs = Number(v) * 1000;
+    } else if (a[i] === "--popup") {
+      POPUP_MODE = true;
     } else {
       die(`unknown argument "${a[i]}" (try: cc-status help)`);
     }
   }
 }
 
+/**
+ * In --popup mode the monitor owns its own tmux window (the persistent
+ * _ccstatus session). Pin a stable name so the nested status bar reads
+ * "cc-status" instead of automatic-rename's current-dir basename. Disabling
+ * automatic-rename first stops the format from clobbering the name later.
+ * Scoped to this window only; never touches the user's real windows. Runs once
+ * at startup — the name then survives detach/reattach (prefix + u).
+ */
+async function pinWindowName(): Promise<void> {
+  await tmux(["set-window-option", "automatic-rename", "off"]);
+  await tmux(["rename-window", "cc-status"]);
+}
+
 async function main(): Promise<void> {
   parseArgs();
+  if (POPUP_MODE) await pinWindowName();
   state.selfPane = await selfPane();
   setup();
   await refresh();
