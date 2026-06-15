@@ -59,6 +59,8 @@ const BUSY_COLOR = "\x1b[34m"; // blue — STATE-column color for an actively-wo
 const FRESH_GLYPH = "\u{F04B2}"; // STATE glyph for a freshly-idle row (replaces ○; Nerd Font PUA U+F04B2)
 const SCROLLOFF = 1; // viewport: keep this many context rows past the cursor before scrolling
 const GIT_REFRESH_MS = 10_000; // git status is swept at most this often, off the render path
+const SPIN_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]; // braille loading spinner
+const SPIN_MS = 120; // spinner animation cadence (the 1s refresh tick is too slow to read as motion)
 
 /** Truncate to `n` display cells, marking the cut with an ellipsis. */
 function truncate(s: string, n: number): string {
@@ -215,8 +217,12 @@ function styleRow1(line: string, stateClr: string, stateW: number, metricsW: num
  * carries the state color (blue busy, bold-yellow waiting, green fresh-idle) and metrics
  * stay dim. Pure.
  */
-export function formatRow(r: Row, selected: boolean, cols: number, grouped = false): [string, string] {
+export function formatRow(r: Row, selected: boolean, cols: number, grouped = false, spinner = ""): [string, string] {
   const you = r.isSelf ? " (you)" : "";
+  // Loading indicator: a spinner frame prefixed to a BUSY row's doing-line so an
+  // actively-working agent reads as in-motion. "" (the default / non-busy) renders nothing.
+  const spin = r.state === "busy" && spinner ? spinner + " " : "";
+  const spinW = [...spin].length;
 
   // A grouped child renders as ONE line: STATE column + a 1-tab (2-space) nest +
   // window tag + the doing-line (transcript action, falling back to title), with its
@@ -230,9 +236,9 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
     const win = "w" + r.windowIndex + "  ";
     const elapsedCell = r.timer ? "  " + r.timer : "";
     const elapsedW = [...elapsedCell].length;
-    const budget = Math.max(1, cols - STATE_W - [...marker].length - nest.length - [...win].length - elapsedW);
+    const budget = Math.max(1, cols - STATE_W - [...marker].length - nest.length - [...win].length - spinW - elapsedW);
     const doing = fit(((r.doing || r.title) || "—") + you, budget);
-    const plain = truncate(lead + marker + nest + win + doing + elapsedCell, cols);
+    const plain = truncate(lead + marker + nest + win + spin + doing + elapsedCell, cols);
     if (selected) return [`\x1b[1;36m${plain}\x1b[0m`, ""];
     return [styleRow1(plain, stateColor(r.state, r.fresh), STATE_W, elapsedW), ""];
   }
@@ -254,8 +260,8 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   // grouped child layout). fit() pads the doing to push the timer to the edge.
   const elapsedCell = r.timer ? "  " + r.timer : "";
   const elapsedW = [...elapsedCell].length;
-  const doingBudget = Math.max(0, cols - NAME_COL - elapsedW);
-  const l2plain = truncate(" ".repeat(NAME_COL) + fit((r.doing || r.title) + you, doingBudget) + elapsedCell, cols);
+  const doingBudget = Math.max(0, cols - NAME_COL - spinW - elapsedW);
+  const l2plain = truncate(" ".repeat(NAME_COL) + spin + fit((r.doing || r.title) + you, doingBudget) + elapsedCell, cols);
 
   if (selected) return [`\x1b[1;36m${l1plain}\x1b[0m`, `\x1b[1;36m${l2plain}\x1b[0m`];
   const l2 = `\x1b[2m${l2plain}\x1b[0m`;
@@ -403,7 +409,7 @@ export function headerLine(cols: number): string {
  * exactly fits. `footer` is the dynamic status/help/composer lines. Pure: returns
  * the string, writing is the caller's job.
  */
-export function renderFrame(visible: DisplayLine[], cursorPane: string, cols: number, footer: string[]): string {
+export function renderFrame(visible: DisplayLine[], cursorPane: string, cols: number, footer: string[], spinner = ""): string {
   const lines: string[] = [headerLine(cols)];
   if (visible.length === 0) {
     lines.push(truncate("  no Claude sessions running", cols));
@@ -412,7 +418,7 @@ export function renderFrame(visible: DisplayLine[], cursorPane: string, cols: nu
       if (d.kind === "header") {
         lines.push(formatHeader(d, cols));
       } else {
-        const [l1, l2] = formatRow(d.row, d.row.paneId === cursorPane, cols, d.grouped);
+        const [l1, l2] = formatRow(d.row, d.row.paneId === cursorPane, cols, d.grouped, spinner);
         lines.push(l1); // line 1
         if (!d.grouped) lines.push(l2); // grouped children are one line
       }
@@ -568,6 +574,7 @@ const state = {
   idleWitnessed: new Set<string>(),
   intervalMs: 1000,
   scrollTop: 0, // viewport: index of the first visible display line, persisted across frames
+  spin: 0, // spinner animation frame counter, advanced by the spin timer while any row is busy
   gitCache: new Map<string, GitState | null>(), // GitState is imported in Task 5
   gitSweepAt: 0, // epoch ms of the last git sweep
   gitSweeping: false, // a sweep is in flight (prevents overlap)
@@ -576,6 +583,7 @@ const state = {
 const OUT = process.stdout;
 const IN = process.stdin;
 let timer: ReturnType<typeof setInterval> | null = null;
+let spinTimer: ReturnType<typeof setInterval> | null = null;
 let restored = false;
 // Set by --popup when launched from the `prefix + u` tmux binding, where we run
 // as a nested client inside a display-popup. Changes how Enter (jump) behaves: it
@@ -626,6 +634,7 @@ function cleanup(): void {
 
 function shutdown(code: number): void {
   if (timer) clearInterval(timer);
+  if (spinTimer) clearInterval(spinTimer);
   cleanup();
   process.exit(code);
 }
@@ -664,7 +673,8 @@ function render(): void {
   if (state.mode === "list" && f.length && (scrollTop > 0 || last < display.length)) {
     f[0] += ` · ${scrollIndicator(scrollTop + 1, last, display.length)} ▲▼`;
   }
-  OUT.write(renderFrame(visible, state.cursorPane, cols, f));
+  const spinner = SPIN_FRAMES[state.spin % SPIN_FRAMES.length];
+  OUT.write(renderFrame(visible, state.cursorPane, cols, f, spinner));
 }
 
 /**
@@ -954,6 +964,14 @@ async function main(): Promise<void> {
   setup();
   await refresh();
   timer = setInterval(() => void refresh().catch(() => {}), state.intervalMs);
+  // Animate the busy spinner between refresh ticks: advance + repaint only while
+  // something is busy, so an idle monitor stays quiet (no needless repaints).
+  spinTimer = setInterval(() => {
+    if (state.mode !== "list") return; // don't repaint over the composer/confirm prompt
+    if (!state.rows.some((r) => r.state === "busy")) return;
+    state.spin++;
+    render();
+  }, SPIN_MS);
 }
 
 if (import.meta.main) {
