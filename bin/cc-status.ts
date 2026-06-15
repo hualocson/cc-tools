@@ -62,21 +62,40 @@ const GIT_REFRESH_MS = 10_000; // git status is swept at most this often, off th
 const SPIN_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]; // braille loading spinner
 const SPIN_MS = 120; // spinner animation cadence (the 1s refresh tick is too slow to read as motion)
 
-/** Truncate to `n` display cells, marking the cut with an ellipsis. */
+/**
+ * Display width of `s` in terminal CELLS, via Bun's width tables: emoji and CJK
+ * count as 2 (e.g. ✅ 🎉 中), zero-width/combining as 0, everything else as 1 —
+ * including the Nerd Font PUA glyphs and box-drawing this UI uses. Code-point
+ * counting (`[...s].length`) undercounts wide glyphs, which makes a composed line
+ * exceed the terminal width and wrap (the trailing char spills to a new row). Pure.
+ */
+function dwidth(s: string): number {
+  return Bun.stringWidth(s);
+}
+
+/** Truncate to `n` display CELLS, marking the cut with an ellipsis. */
 function truncate(s: string, n: number): string {
-  const a = [...s];
-  return a.length <= n ? s : a.slice(0, Math.max(0, n - 1)).join("") + "…";
+  if (dwidth(s) <= n) return s;
+  let w = 0;
+  let out = "";
+  for (const ch of s) {
+    const cw = dwidth(ch);
+    if (w + cw > n - 1) break; // reserve one cell for the …
+    out += ch;
+    w += cw;
+  }
+  return out + "…";
 }
 
 /**
- * Truncate-then-pad a field to a fixed column width, counted in CODE POINTS. Pad
- * with explicit spaces rather than String.padEnd, which counts UTF-16 units and so
- * under-pads any field holding a supplementary-plane glyph (e.g. the Nerd Font
- * FRESH_GLYPH is a surrogate pair: 1 code point, 2 units). Pure.
+ * Truncate-then-pad a field to a fixed column width, counted in display CELLS (not
+ * code points), so a field holding a wide glyph (emoji, CJK) still lands exactly
+ * `n` cells wide and the line it composes never overruns the terminal. Pad width is
+ * `n - dwidth(s)`, never UTF-16 units (which over/under-pad supplementary glyphs). Pure.
  */
 function fit(s: string, n: number): string {
-  const a = [...s];
-  return a.length > n ? a.slice(0, n - 1).join("") + "…" : s + " ".repeat(n - a.length);
+  const w = dwidth(s);
+  return w > n ? truncate(s, n) : s + " ".repeat(n - w);
 }
 
 /**
