@@ -583,3 +583,33 @@ test("gitState: branch is null on a detached HEAD", async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("cc-hook writes the state of its $TMUX_PANE", async () => {
+  const name = await newSession("cchook", "sh");
+  const paneId = (await tmux(["display-message", "-p", "-t", name, "#{pane_id}"])).stdout.trim();
+
+  const proc = Bun.spawn(["bun", "bin/cc-hook.ts", "waiting"], {
+    env: { ...process.env, TMUX_PANE: paneId },
+    cwd: join(import.meta.dir, ".."),
+    stdin: new TextEncoder().encode("{}"), // hooks get JSON on stdin; cc-hook ignores it in v1
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  expect(await proc.exited).toBe(0);
+
+  const st = (await tmux(["show-options", "-p", "-qv", "-t", paneId, "@claude_state"])).stdout.trim();
+  expect(st).toBe("waiting");
+});
+
+test("cc-hook with no TMUX_PANE is a silent no-op (exit 0)", async () => {
+  const env = { ...process.env };
+  delete env.TMUX_PANE;
+  const proc = Bun.spawn(["bun", "bin/cc-hook.ts", "idle"], {
+    env,
+    cwd: join(import.meta.dir, ".."),
+    stdin: new TextEncoder().encode("{}"),
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  expect(await proc.exited).toBe(0);
+});
