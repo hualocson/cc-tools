@@ -463,11 +463,12 @@ export function buildRows(
  * Update the cross-tick idle clock in place. For each idle pane with no recorded
  * start: a witnessed transition (prev was busy/waiting) starts at `now` and is recorded
  * in `idleWitnessed` (only these earn the green "just finished"); an
- * already-idle pane (never seen working) seeds from the pane's hook timestamp, else
- * `mtimeOf(cwd)` on a unique cwd ONLY when its
- * cwd holds exactly one live Claude (else newest-mtime can't disambiguate, so we
- * wait for a witnessed transition). Leaving idle clears the entry; vanished panes
- * are forgotten. Pure given the injected `mtimeOf` resolver — no disk here.
+ * already-idle pane (never seen working) seeds from the pane's exact hook
+ * timestamp (`hookAtOf`), else from `mtimeOf(cwd)` — but the mtime fallback fires
+ * ONLY when the cwd holds exactly one live Claude (else newest-mtime can't
+ * disambiguate, so we wait for a witnessed transition). Neither seed is witnessed.
+ * Leaving idle clears the entry; vanished panes are forgotten. Pure given the
+ * injected `mtimeOf`/`hookAtOf` resolvers — no disk here.
  */
 export function trackIdle(
   rows: Row[],
