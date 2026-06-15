@@ -532,11 +532,12 @@ test("formatRow: a quiet idle row (not fresh, no metrics) has no color on line 1
   expect(l1).not.toContain("\x1b[");
 });
 
-test("formatRow: a measured idle row dims the elapsed metrics, glyph uncolored", () => {
+test("formatRow: a measured idle row dims the elapsed timer on line 2, glyph uncolored", () => {
   const r: Row = { ...row("%1", "idle"), fresh: false, timer: "2m" };
-  const [l1] = formatRow(r, false, 80);
-  expect(l1).toContain("2m");
-  expect(l1).toContain("\x1b[2m"); // metrics cluster dimmed
+  const [l1, l2] = formatRow(r, false, 80);
+  expect(l1).not.toContain("2m"); // elapsed no longer on line 1 (Variant C)
+  expect(l2).toContain("2m"); // elapsed pairs with the doing-line on line 2
+  expect(l2).toContain("\x1b[2m"); // line 2 (doing + elapsed) dimmed
   expect(l1).not.toContain("\x1b[32m"); // not fresh → no green glyph
 });
 

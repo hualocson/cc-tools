@@ -60,16 +60,17 @@ test("formatRow: line 2 is dim and holds the doing-line (or title fallback), no 
   expect(p2.indexOf("review")).toBe(p1.indexOf("bp#704")); // title aligns under the SESSION name
 });
 
-test("formatRow: a busy row shows the elapsed timer on line 1", () => {
-  const [l1] = formatRow(row({ state: "busy", timer: "53s" }), false, 80);
+test("formatRow: a busy row shows the elapsed timer on line 2 with the doing-line", () => {
+  const [l1, l2] = formatRow(row({ state: "busy", timer: "53s" }), false, 80);
   expect(l1).toContain("●"); // busy gutter glyph
-  expect(l1).toContain("53s"); // elapsed in the right metrics cluster
+  expect(l1).not.toContain("53s"); // elapsed no longer on line 1 (Variant C)
+  expect(l2).toContain("53s"); // elapsed now pairs with the doing-line on line 2
 });
 
 test("formatRow: a busy row colors the gutter glyph blue, dims the metrics", () => {
-  const [l1] = formatRow(row({ state: "busy", timer: "53s" }), false, 80);
+  const [l1] = formatRow(row({ state: "busy", timer: "53s", git: { dirty: 1, ahead: 0, behind: 0 } }), false, 80);
   expect(l1).toContain("\x1b[34m●"); // blue wraps the leading gutter glyph
-  expect(l1).toContain("\x1b[2m"); // metrics cluster dimmed
+  expect(l1).toContain("\x1b[2m"); // git metrics cluster dimmed
   expect(l1).not.toContain("\x1b[1;36m"); // not selected
 });
 
@@ -532,11 +533,12 @@ test("scrollIndicator: formats the 1-based window position", () => {
 });
 
 test("formatRow: git status sits in the right metrics cluster, after the gutter", () => {
-  const [l1] = formatRow(row({ state: "busy", timer: "5s", git: { dirty: 3, ahead: 2, behind: 0 } }), false, 80);
+  const [l1, l2] = formatRow(row({ state: "busy", timer: "5s", git: { dirty: 3, ahead: 2, behind: 0 } }), false, 80);
   expect(l1).toContain("✎3 ↑2");
   const plain = l1.replace(/\x1b\[[0-9;]*m/g, "");
   expect(plain.indexOf("●")).toBeLessThan(plain.indexOf("✎3")); // gutter glyph precedes git
-  expect(plain.indexOf("✎3")).toBeLessThan(plain.indexOf("5s")); // git precedes elapsed
+  expect(l1).not.toContain("5s"); // elapsed no longer on line 1 (Variant C)
+  expect(l2).toContain("5s"); // elapsed pairs with the doing-line on line 2
 });
 
 test("formatRow: a clean git state shows no git glyphs", () => {

@@ -205,9 +205,10 @@ function styleRow1(line: string, stateClr: string, stateW: number, metricsW: num
  * Render one session. A FLAT (single-pane) session is TWO lines: line 1 = a colored
  * fixed-width STATE column ("<symbol> <label>", e.g. "● busy") + selection marker +
  * SESSION label (left) + a right-aligned dimmed metrics cluster (branch `⎇`, then git
- * `✎↑↓`, then elapsed); line 2 (dim, indented to the SESSION column) = the doing-line
- * (transcript-derived action; falls back to pane title when empty) + " (you)". VER is no
- * longer shown on line 2. A GROUPED child is ONE line (the empty second slot is dropped
+ * `✎↑↓`); line 2 (dim, indented to the SESSION column) = the doing-line
+ * (transcript-derived action; falls back to pane title when empty) + " (you)", with the
+ * elapsed timer flush-right on this same line so the action and its duration read
+ * together (Variant C). VER is no longer shown on line 2. A GROUPED child is ONE line (the empty second slot is dropped
  * by the caller): STATE column + a 1-tab nest + "w<n>" tag + doing-line (falls back to
  * title), own elapsed flush-right and dimmed — git/branch live on the session
  * header, not repeated per pane. Selection wins (bold-cyan); else the STATE column
@@ -240,15 +241,21 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   const marker = selected ? "▸ " : "  ";
   const branch = formatBranch(r.git?.branch);
   const git = r.git ? formatGitState(r.git) : "";
-  const metrics = [branch, git, r.timer ?? ""].filter(Boolean).join("  ");
+  // Variant C: elapsed moves OFF line 1 (only branch + git stay) and pairs with
+  // the doing-line on line 2, so "doing X · for 1m12s" reads together.
+  const metrics = [branch, git].filter(Boolean).join("  ");
   const metricsCell = metrics ? "  " + metrics : ""; // 2-space min gap from the label
   const metricsW = [...metricsCell].length;
   const budget = Math.max(1, cols - STATE_W - [...marker].length - metricsW);
   const ident = fitSessionLabel(r.label, budget);
   const l1plain = truncate(lead + marker + ident + metricsCell, cols);
 
-  const titleBudget = Math.max(0, cols - NAME_COL);
-  const l2plain = truncate(" ".repeat(NAME_COL) + fit((r.doing || r.title) + you, titleBudget), cols);
+  // Line 2: the doing-line on the left, its elapsed flush-right (mirrors the
+  // grouped child layout). fit() pads the doing to push the timer to the edge.
+  const elapsedCell = r.timer ? "  " + r.timer : "";
+  const elapsedW = [...elapsedCell].length;
+  const doingBudget = Math.max(0, cols - NAME_COL - elapsedW);
+  const l2plain = truncate(" ".repeat(NAME_COL) + fit((r.doing || r.title) + you, doingBudget) + elapsedCell, cols);
 
   if (selected) return [`\x1b[1;36m${l1plain}\x1b[0m`, `\x1b[1;36m${l2plain}\x1b[0m`];
   const l2 = `\x1b[2m${l2plain}\x1b[0m`;
