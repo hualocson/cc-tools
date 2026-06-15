@@ -489,3 +489,36 @@ test("gitState: counts dirty entries in a git work tree", async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("gitState: reports the current branch", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ccgit-branch-"));
+  const git = (args: string[]) => Bun.spawn(["git", "-C", dir, ...args], { stdout: "ignore", stderr: "ignore" }).exited;
+  try {
+    await git(["init", "-q"]);
+    await git(["checkout", "-q", "-b", "feat-test"]); // names the (unborn) branch deterministically
+    const g = await gitState(dir);
+    expect(g).not.toBe(null);
+    expect(g!.branch).toBe("feat-test");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("gitState: branch is null on a detached HEAD", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ccgit-detached-"));
+  const git = (args: string[]) => Bun.spawn(["git", "-C", dir, ...args], { stdout: "ignore", stderr: "ignore" }).exited;
+  try {
+    await git(["init", "-q"]);
+    await git(["config", "user.email", "t@t"]);
+    await git(["config", "user.name", "t"]);
+    writeFileSync(join(dir, "a.txt"), "x");
+    await git(["add", "-A"]);
+    await git(["commit", "-q", "-m", "init"]);
+    await git(["checkout", "-q", "--detach", "HEAD"]);
+    const g = await gitState(dir);
+    expect(g).not.toBe(null);
+    expect(g!.branch).toBe(null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
