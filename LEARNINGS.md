@@ -34,8 +34,23 @@ terminal idempotently (`restored` flag) on *every* exit path (q, SIGINT/TERM/HUP
 `process.on('exit')`, uncaught throw). Diffing isn't worth it below ~interactive
 refresh rates.
 
+**Anchor ANSI coloring to a fixed-position cell, not a truncation-relative offset.**
+The old `colorTail(line, n)` colored the last `n` cells, but after `truncate(line, cols)`
+ate into that span on narrow terminals the color bled onto the wrong text. Moving the
+state color to a fixed-left gutter glyph (`styleRow1`, always cell 0) made it
+un-bleedable. Rule: if a colored segment can be truncated, color it before truncation
+or anchor it to an edge that truncation never touches.
+
 ## Bun
 
 **A file created via an editor Write has no execute bit**, so a symlinked CLI
 entrypoint (`~/bin/foo` → `repo/foo.ts`) fails with "permission denied". Set `+x`
 on the source and have the installer `chmod` linked tools.
+
+## Refactoring
+
+**A single source of truth for a derived quantity makes downstream changes free.**
+`viewport`'s packing/scroll/sticky-header logic all route through one `itemHeight(d)`
+helper. Changing grouped-child height from 2→1 lines was a one-line edit; the generic
+helpers needed zero changes and only one hand-traced test required recomputation. When
+several functions consume the same "how big is X" fact, funnel it through one helper.
