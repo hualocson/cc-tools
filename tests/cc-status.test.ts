@@ -584,3 +584,36 @@ test("formatRow grouped: a busy pane shows the glyph+prompt over the action", ()
   expect(plain).toContain(" refactor the idle clock"); // U+EDC5 glyph + prompt
   expect(plain).not.toContain("Edit  /x/a.ts"); // prompt overrides the stale action
 });
+
+test("formatRow: busy with a prompt → 3 lines, spinner on the action line not the prompt line", () => {
+  const lines = formatRow(row({ state: "busy", doing: "Bash  run suite", prompt: "fix the bug" }), false, 80, false, "X");
+  const p = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
+  expect(lines.length).toBe(3); // header, prompt, action
+  expect(p(lines[1])).toContain("fix the bug"); // line 2 = the prompt
+  expect(p(lines[1])).not.toContain("X "); // no spinner on the prompt line
+  expect(p(lines[1])).not.toContain("Bash  run suite"); // the action is NOT on the prompt line
+  expect(p(lines[2])).toContain("X Bash  run suite"); // line 3 = spinner + live agent action
+});
+
+test("formatRow: idle with a prompt → 2 lines (prompt hidden, action only)", () => {
+  const lines = formatRow(row({ state: "idle", doing: "Bash  run suite", prompt: "fix the bug" }), false, 80);
+  const p = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
+  expect(lines.length).toBe(2);
+  expect(p(lines[1])).toContain("Bash  run suite");
+  expect(p(lines[1])).not.toContain("fix the bug");
+});
+
+test("formatRow grouped: busy with a prompt → 2 lines (prompt then spinner+action)", () => {
+  const lines = formatRow(row({ state: "busy", doing: "Bash  run suite", prompt: "fix the bug" }), false, 80, true, "X");
+  const p = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
+  expect(lines.length).toBe(2);
+  expect(p(lines[0])).toContain("fix the bug"); // prompt on the lead line
+  expect(p(lines[0])).toContain("w1"); // window tag stays on the lead line
+  expect(p(lines[0])).not.toContain("X "); // no spinner on the prompt line
+  expect(p(lines[1])).toContain("X Bash  run suite"); // action on the continuation line
+});
+
+test("formatRow grouped: idle → still a single line", () => {
+  const lines = formatRow(row({ state: "idle", doing: "Bash  run suite" }), false, 80, true);
+  expect(lines.length).toBe(1);
+});

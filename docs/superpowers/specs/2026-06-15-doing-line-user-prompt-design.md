@@ -21,20 +21,30 @@ window they most want to know "what was this agent just told to do?".
 
 ## Goal
 
-While a pane is **busy**, the doing-line shows the **user's prompt** for the turn
-(prefixed with a distinct glyph) — so a scan of panes reads "what each agent was
-told to do" rather than the momentary `Edit/Bash` action. When the pane goes
-**idle**, the line reverts to its last assistant action (`doing`/title) as a
-completion cue.
+While a pane is **busy**, the row shows BOTH the **user's prompt** for the turn and
+the **live agent action**, on two stacked doing-lines:
 
-> **Revision (2026-06-15):** the original design showed the prompt only in the
-> idle→busy *gap* (until the agent's first action), then handed back to the live
-> action. Per user direction this changed to **persist the prompt for the whole
-> busy turn** (option A): the prompt is no longer cleared on the first assistant
-> entry; instead the render layer simply hides it once the pane is idle.
+```
+● busy   bp#721                                      ⎇ dev-…static  ✎1 ↑35
+          how to smoke test it                                     4m 47s   ← prompt (glyph) + elapsed
+         ⠼ Bash  Watch rerun and report conclusion                          ← spinner + live action
+```
 
-Non-goals: no change to idle/busy/waiting classification; no change to the elapsed
-timer or layout. The prompt is never shown on an idle pane.
+So a scan reads "what each agent was told to do" *and* "what it's doing right now".
+When the pane goes **idle**, the prompt line disappears and the row collapses to a
+single doing-line = its last assistant action (`doing`/title) as a completion cue.
+
+> **Revision 1 (2026-06-15):** original design showed the prompt only in the
+> idle→busy *gap*; changed to **persist the prompt for the whole busy turn**
+> (option A) — no longer cleared on the first assistant entry; the render layer
+> hides it once idle.
+> **Revision 2 (2026-06-15):** the prompt and the live action are shown on
+> *separate* lines while busy (prompt above, spinner+action below) instead of the
+> prompt replacing the action. A busy-with-prompt row is therefore 3 physical lines
+> (header + prompt + action); a grouped busy child is 2.
+
+Non-goals: no change to idle/busy/waiting classification. The prompt is never shown
+on an idle pane.
 
 ## Key transcript facts (verified against real transcripts)
 
@@ -110,10 +120,17 @@ Input is the user entry's `message.content` (string or content-block array).
 - `Row` gains `prompt: string`, defaulted `""` in `buildRows` and filled in
   `refresh()` from `parseTranscriptTail` alongside `doing` (~line 753):
   `r.prompt = tpath ? (await parseTranscriptTail(tpath)).prompt : ""`.
-- At the two doing sites (~`:259` and `:283`), the displayed action becomes:
-  `(r.state === "busy" && r.prompt) ? `${PROMPT_GLYPH} ${r.prompt}` : (r.doing || r.title) || "—"`.
-  The `r.state === "busy"` gate is what makes the prompt show for the whole busy
-  turn and disappear once the pane is idle (reverting to the last action).
+- `formatRow` returns a variable-length `string[]` (the lines to print, in order)
+  rather than a fixed `[l1, l2]`. With `showPrompt = r.state === "busy" && !!r.prompt`:
+  - **showPrompt** → flat: `[header, glyph+prompt (+elapsed), spinner+action]` (3 lines);
+    grouped: `[lead+win+prompt (+elapsed), indent+spinner+action]` (2 lines). The
+    spinner sits on the **action** line; the elapsed timer pairs with the **prompt**
+    line; the prompt line has no spinner.
+  - **otherwise** → the prior layout: one doing-line (`spinner+action`, elapsed
+    flush-right); flat = 2 lines, grouped = 1.
+- `itemHeight` matches: `base = grouped ? 1 : 2`, `+1` when `r.state === "busy" && r.prompt`.
+  The viewport math (`fitCount`/`rangeFits`/`maxScrollTop`) derives from it, so scrolling
+  adapts to the taller rows. `renderFrame` pushes every line `formatRow` returns.
 - The `(you)` suffix, `fit`, `truncate`, and per-state color all apply unchanged to
   the result. `` width is measured by the existing `Bun.stringWidth` path, so
   the flush-right elapsed alignment stays correct.
