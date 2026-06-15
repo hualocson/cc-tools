@@ -19,6 +19,7 @@ export interface Pane {
   windowIndex: string;
   hookState?: string; // @claude_state set by cc-hook; undefined when unset (no hooks / pre-install)
   hookAt?: number | null; // @claude_state_at as epoch MS; null when unset
+  transcript?: string; // @claude_transcript set by cc-hook; undefined when unset
 }
 
 /** A worktree's git working-tree status: branch, changed-file count, ahead/behind base. */
@@ -129,12 +130,13 @@ export async function claudePanes(): Promise<Pane[]> {
     "#{window_index}",
     "#{@claude_state}", // pane option set by cc-hook; empty when unset
     "#{@claude_state_at}", // unix seconds; empty when unset
+    "#{@claude_transcript}", // transcript path set by cc-hook; empty when unset
   ].join("\t");
   const { stdout } = await tmux(["list-panes", "-a", "-F", fmt]);
   const panes: Pane[] = [];
   for (const line of stdout.split("\n")) {
     if (!line) continue;
-    const [session, paneId, cmd, title, path, windowIndex, hookState, hookAt] = line.split("\t");
+    const [session, paneId, cmd, title, path, windowIndex, hookState, hookAt, transcript] = line.split("\t");
     if (!isClaudeCmd(cmd)) continue;
     const atSec = Number(hookAt);
     panes.push({
@@ -146,6 +148,7 @@ export async function claudePanes(): Promise<Pane[]> {
       windowIndex,
       hookState: hookState ? hookState : undefined,
       hookAt: hookAt && Number.isFinite(atSec) ? atSec * 1000 : null, // seconds → ms
+      transcript: transcript ? transcript : undefined,
     });
   }
   return panes;

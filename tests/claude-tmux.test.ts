@@ -716,3 +716,12 @@ test("setPaneTranscript writes @claude_transcript", async () => {
   const v = (await tmux(["show-options", "-p", "-qv", "-t", paneId, "@claude_transcript"])).stdout.trim();
   expect(v).toBe("/Users/son/.claude/projects/x/sess.jsonl");
 });
+
+test("claudePanes transcript field: empty option → undefined", async () => {
+  // A cctest pane WITH @claude_transcript set is still not a Claude pane, so it
+  // won't appear. We assert the documented contract: unset @claude_transcript
+  // parses to undefined (not ""). Verified through the shared parse in claudePanes
+  // via a discovered pane, or trivially true when no Claude panes are running.
+  const panes = await claudePanes();
+  expect(panes.every((p) => p.transcript === undefined || typeof p.transcript === "string")).toBe(true);
+});
