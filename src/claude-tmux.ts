@@ -387,41 +387,6 @@ export function ambiguousSessionError(session: string, panes: Pane[]): string | 
   return `"${session}" has ${inSession.length} Claude panes — target one precisely with its pane id:\n${list}`;
 }
 
-export interface PreviewOpts {
-  session: string;
-  windowIndex: string;
-  paneId: string;
-  label: string;
-  state: string;
-  pid: number;
-}
-
-/**
- * Build the `tmux display-popup` argv (for tmux(...)) that opens the EXACT
- * selected pane in the popup as a fully interactive, native pane. The inner shell
- * script creates a throwaway grouped session (shares windows, with an independent
- * active-window pointer so the real client's focus is undisturbed), pins it to the
- * pane's window, attaches it WRITABLE — so you drive Claude natively (scroll,
- * Ctrl+O transcript, type, send) — and kills it on detach. Detach (the tmux prefix
- * then `d`) closes the popup and returns to cc-status. Pure — unit-testable.
- */
-export function previewPopupArgs(o: PreviewOpts): string[] {
-  const tmp = `ccprev-${o.pid}-${o.paneId.replace("%", "")}`;
-  const q = (s: string) => `'${s.replace(/'/g, "'\\''")}'`; // POSIX single-quote
-  const inner = [
-    `tmux new-session -d -s ${q(tmp)} -t ${q(o.session)}`,
-    `tmux select-window -t ${q(`${tmp}:${o.windowIndex}`)}`,
-    `tmux attach -t ${q(tmp)}`,
-    `tmux kill-session -t ${q(tmp)} 2>/dev/null`,
-  ].join("; ");
-  return ["display-popup", "-w", "90%", "-h", "90%", "-T", `${o.label} · ${o.state}`, "-E", inner];
-}
-
-/** Open the interactive preview popup for a pane. Blocks until it closes. */
-export async function livePreview(opts: PreviewOpts): Promise<void> {
-  await tmux(previewPopupArgs(opts));
-}
-
 /**
  * Deliver <msg> to a resolved tmux <dest>. submit (default true) presses Enter;
  * false leaves the text in the input box unsent. Multi-line safe: load-buffer /

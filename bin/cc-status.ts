@@ -10,7 +10,6 @@ import {
   formatGitState,
   gitState,
   type GitState,
-  livePreview,
   newestTranscriptMtime,
   type Pane,
   reconcileState,
@@ -566,7 +565,7 @@ const IN = process.stdin;
 let timer: ReturnType<typeof setInterval> | null = null;
 let restored = false;
 // Set by --popup when launched from the `prefix + u` tmux binding, where we run
-// as a nested client inside a display-popup. Changes how `g` (jump) behaves: it
+// as a nested client inside a display-popup. Changes how Enter (jump) behaves: it
 // must switch the *parent* client and detach ourselves, not switch the popup.
 let POPUP_MODE = false;
 
@@ -575,13 +574,11 @@ const HELP = `cc-status — live monitor + control center for Claude tmux sessio
   cc-status                 open the live monitor (refreshes every 1s)
   cc-status --interval <s>  refresh every <s> seconds instead
   cc-status --popup         running inside the 'prefix + u' tmux popup; makes
-                            'g' jump the parent terminal and close the popup
+                            Enter jump the parent terminal and close the popup
 
 In the monitor:
   ↑/↓ or k/j   move the selection
-  Enter        open the selected pane in an interactive popup — drive Claude
-               natively (scroll, Ctrl+O, type, send); detach (prefix then d) to return
-  g            switch the tmux client to the selected pane
+  Enter        switch the tmux client to the selected pane
   m            compose a message to it (Enter = newline, Ctrl-D = send, Esc = cancel)
   q / Ctrl-C   quit
 
@@ -635,7 +632,7 @@ function footer(): string[] {
   }
   const busy = state.rows.filter((r) => r.state === "busy").length;
   const waiting = state.rows.filter((r) => r.state === "waiting").length;
-  const help = `${state.rows.length} sessions · ${busy} ● busy · ${waiting} ◆ waiting · ↑↓ move · ↵ preview · g go · m msg · q quit`;
+  const help = `${state.rows.length} sessions · ${busy} ● busy · ${waiting} ◆ waiting · ↑↓ move · ↵ go · m msg · q quit`;
   return [state.flash || help];
 }
 
@@ -803,43 +800,6 @@ async function jump(): Promise<void> {
   await tmux(["switch-client", "-t", row.session]);
 }
 
-async function preview(): Promise<void> {
-  const row = state.rows.find((r) => r.paneId === state.cursorPane);
-  if (!row) return;
-  if (!process.env.TMUX) {
-    state.flash = "not inside tmux — can't preview";
-    render();
-    return;
-  }
-  // Pause the data tick so we don't repaint underneath the popup.
-  if (timer) {
-    clearInterval(timer);
-    timer = null;
-  }
-  const stateLabel = stateText(row.state, row.timer, row.fresh);
-  await livePreview({
-    session: row.session,
-    windowIndex: row.windowIndex,
-    paneId: row.paneId,
-    label: row.label,
-    state: stateLabel,
-    pid: process.pid,
-  });
-  // We just drove this pane through the shared PTY, so its screen changed while
-  // the tick was paused. Diffing the frozen pre-popup frame against the post-popup
-  // screen would trip the movement backstop and show a false "busy". Re-baseline
-  // only this pane to its current screen so the next refresh diffs against a fresh
-  // frame — the row keeps its prior state and never shows the `· …` placeholder.
-  try {
-    state.prevScreens.set(row.paneId, await capturePane(row.paneId));
-  } catch {
-    // pane went away while the popup was up — leave its baseline as-is
-  }
-  // Resume the tick and repaint (the popup left the screen needing a redraw).
-  timer = setInterval(() => void refresh().catch(() => {}), state.intervalMs);
-  render();
-}
-
 async function send(): Promise<void> {
   const dest = state.targetPane;
   state.mode = "list";
@@ -884,8 +844,6 @@ function onKey(str: string | undefined, key: { name?: string; ctrl?: boolean; me
         moveCursor(1);
         break;
       case "return":
-        return void preview();
-      case "g":
         return void jump();
       case "m":
         if (state.rows.length) {
@@ -943,8 +901,22 @@ function parseArgs(): void {
   }
 }
 
+/**
+ * In --popup mode the monitor owns its own tmux window (the persistent
+ * _ccstatus session). Pin a stable name so the nested status bar reads
+ * "cc-status" instead of automatic-rename's current-dir basename. Disabling
+ * automatic-rename first stops the format from clobbering the name later.
+ * Scoped to this window only; never touches the user's real windows. Runs once
+ * at startup — the name then survives detach/reattach (prefix + u).
+ */
+async function pinWindowName(): Promise<void> {
+  await tmux(["set-window-option", "automatic-rename", "off"]);
+  await tmux(["rename-window", "cc-status"]);
+}
+
 async function main(): Promise<void> {
   parseArgs();
+  if (POPUP_MODE) await pinWindowName();
   state.selfPane = await selfPane();
   setup();
   await refresh();
