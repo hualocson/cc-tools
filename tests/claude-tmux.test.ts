@@ -293,7 +293,7 @@ test("buildRows with no hookState keeps the unknown-first-frame placeholder", ()
 test("formatRow: a waiting row is bold yellow on line 1", () => {
   const r: Row = {
     session: "s", paneId: "%1", windowIndex: "1", state: "waiting", timer: null, fresh: false,
-    ver: "2.1.170", title: "t", isSelf: false, label: "s",
+    ver: "2.1.170", title: "t", doing: "", isSelf: false, label: "s",
   };
   const [l1] = formatRow(r, false, 80);
   expect(l1).toContain("◆"); // waiting gutter glyph
@@ -363,7 +363,7 @@ test("newestJsonlMtime returns newest .jsonl mtime, ignores non-jsonl, null when
 function row(paneId: string, state: Row["state"]): Row {
   return {
     session: "s", paneId, windowIndex: "0", state, timer: null, fresh: false,
-    ver: "2.1.170", title: "", isSelf: false, label: "s",
+    ver: "2.1.170", title: "", doing: "", isSelf: false, label: "s",
   };
 }
 
@@ -429,7 +429,7 @@ test("trackIdle: panes that vanished are forgotten", () => {
 test("trackIdle seeds an already-idle hooked pane from hookAt, not witnessed", () => {
   const row: Row = {
     session: "s", paneId: "%5", windowIndex: "0", state: "idle", timer: null,
-    fresh: false, ver: "2.1.170", title: "", isSelf: false, label: "s",
+    fresh: false, ver: "2.1.170", title: "", doing: "", isSelf: false, label: "s",
   };
   const paneCwd = new Map([["%5", "/tmp/shared"]]);
   const prevState = new Map<string, Row["state"]>(); // no prior frame → not witnessed
@@ -450,7 +450,7 @@ test("trackIdle seeds an already-idle hooked pane from hookAt, not witnessed", (
 test("trackIdle still witnesses a busy→idle transition (green)", () => {
   const row: Row = {
     session: "s", paneId: "%6", windowIndex: "0", state: "idle", timer: null,
-    fresh: false, ver: "2.1.170", title: "", isSelf: false, label: "s",
+    fresh: false, ver: "2.1.170", title: "", doing: "", isSelf: false, label: "s",
   };
   const prevState = new Map<string, Row["state"]>([["%6", "busy"]]);
   const idleSince = new Map<string, number>();
@@ -536,6 +536,25 @@ test("formatRow: a grouped fresh idle row greens the gutter glyph", () => {
   const r: Row = { ...row("%1", "idle"), fresh: true, timer: null };
   const [l1] = formatRow(r, false, 80, true); // grouped child row
   expect(l1).toContain("\x1b[32m\u{F04B2}");
+});
+
+test("formatRow flat: line 2 shows doing, no version, full width", () => {
+  const r: Row = { session: "bp#704", paneId: "%1", windowIndex: "1", state: "busy", timer: "1m", fresh: false, ver: "2.1.170", title: "pane-title", doing: "Edit  src/auth.ts", isSelf: false, label: "bp#704" };
+  const [l1, l2] = formatRow(r, false, 80, false);
+  expect(l2).toContain("Edit  src/auth.ts");
+  expect(l2).not.toContain("2.1.170"); // VER dropped
+});
+
+test("formatRow flat: empty doing falls back to title", () => {
+  const r: Row = { session: "bp#704", paneId: "%1", windowIndex: "1", state: "idle", timer: null, fresh: false, ver: "2.1.170", title: "fallback-title", doing: "", isSelf: false, label: "bp#704" };
+  const [, l2] = formatRow(r, false, 80, false);
+  expect(l2).toContain("fallback-title");
+});
+
+test("formatRow grouped: shows doing instead of title", () => {
+  const r: Row = { session: "bp#704", paneId: "%2", windowIndex: "2", state: "busy", timer: "8s", fresh: false, ver: "2.1.170", title: "t", doing: "Grep  validateSession", isSelf: false, label: "bp#704 ⟨w2⟩" };
+  const [l1] = formatRow(r, false, 80, true);
+  expect(l1).toContain("Grep  validateSession");
 });
 
 test("formatGitState: clean tree level with base renders empty", () => {

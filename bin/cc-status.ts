@@ -11,14 +11,39 @@ import {
   gitState,
   type GitState,
   newestTranscriptMtime,
+  parseTranscriptTail,
   type Pane,
   reconcileState,
   requireTmux,
   selfPane,
   selfSession,
   tmux,
+  transcriptDir,
 } from "../src/claude-tmux.ts";
 import { emitKeypressEvents } from "node:readline";
+import { readdir, stat } from "node:fs/promises";
+import { join } from "node:path";
+
+/** Newest .jsonl filename in a transcript dir, or null. (newestJsonlMtime gives
+ *  the mtime; this gives the name so we can parse that exact file.) */
+async function newestJsonlName(dir: string): Promise<string | null> {
+  let names: string[];
+  try {
+    names = await readdir(dir);
+  } catch {
+    return null;
+  }
+  let best: string | null = null;
+  let bestM = -1;
+  for (const n of names) {
+    if (!n.endsWith(".jsonl")) continue;
+    try {
+      const { mtimeMs } = await stat(join(dir, n));
+      if (mtimeMs > bestM) { bestM = mtimeMs; best = n; }
+    } catch { /* vanished — skip */ }
+  }
+  return best;
+}
 
 const PROG = "cc-status";
 const die = (msg: string): never => {
@@ -35,6 +60,7 @@ export interface Row {
   fresh: boolean; // idle, known start, still under the timer threshold — "just finished"
   ver: string;
   title: string;
+  doing: string; // transcript-derived action line; falls back to title when ""
   isSelf: boolean;
   label: string; // SESSION column text; gets a ⟨w<n>⟩ suffix when the session repeats
   git?: GitState | null; // worktree git status, set in refresh() from the cache; undefined/null = none
@@ -200,12 +226,14 @@ function styleRow1(line: string, stateClr: string, stateW: number, metricsW: num
  * Render one session. A FLAT (single-pane) session is TWO lines: line 1 = a colored
  * fixed-width STATE column ("<symbol> <label>", e.g. "● busy") + selection marker +
  * SESSION label (left) + a right-aligned dimmed metrics cluster (branch `⎇`, then git
- * `✎↑↓`, then elapsed); line 2 (dim, indented to the SESSION column) = TITLE + " (you)"
- * (left) + VER flush-right. A GROUPED child is ONE line (the empty second slot is
- * dropped by the caller): STATE column + a 1-tab nest + "w<n>" tag + its title (the
- * scannable "what it's doing"), own elapsed flush-right and dimmed — git/branch/version live on the session header,
- * not repeated per pane. Selection wins (bold-cyan); else the STATE column carries the
- * state color (blue busy, bold-yellow waiting, green fresh-idle) and metrics stay dim. Pure.
+ * `✎↑↓`, then elapsed); line 2 (dim, indented to the SESSION column) = the doing-line
+ * (transcript-derived action; falls back to pane title when empty) + " (you)". VER is no
+ * longer shown on line 2. A GROUPED child is ONE line (the empty second slot is dropped
+ * by the caller): STATE column + a 1-tab nest + "w<n>" tag + doing-line (falls back to
+ * title), own elapsed flush-right and dimmed — git/branch/version live on the session
+ * header, not repeated per pane. Selection wins (bold-cyan); else the STATE column
+ * carries the state color (blue busy, bold-yellow waiting, green fresh-idle) and metrics
+ * stay dim. Pure.
  */
 export function formatRow(r: Row, selected: boolean, cols: number, grouped = false): [string, string] {
   const you = r.isSelf ? " (you)" : "";
@@ -223,7 +251,7 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
     const elapsedCell = r.timer ? "  " + r.timer : "";
     const elapsedW = [...elapsedCell].length;
     const budget = Math.max(1, cols - STATE_W - [...marker].length - nest.length - [...win].length - elapsedW);
-    const doing = fit((r.title || "—") + you, budget);
+    const doing = fit(((r.doing || r.title) || "—") + you, budget);
     const plain = truncate(lead + marker + nest + win + doing + elapsedCell, cols);
     if (selected) return [`\x1b[1;36m${plain}\x1b[0m`, ""];
     return [styleRow1(plain, stateColor(r.state, r.fresh), STATE_W, elapsedW), ""];
@@ -240,8 +268,8 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   const ident = fitSessionLabel(r.label, budget);
   const l1plain = truncate(lead + marker + ident + metricsCell, cols);
 
-  const titleBudget = Math.max(0, cols - NAME_COL - [...r.ver].length);
-  const l2plain = truncate(" ".repeat(NAME_COL) + fit(r.title + you, titleBudget) + r.ver, cols);
+  const titleBudget = Math.max(0, cols - NAME_COL);
+  const l2plain = truncate(" ".repeat(NAME_COL) + fit((r.doing || r.title) + you, titleBudget), cols);
 
   if (selected) return [`\x1b[1;36m${l1plain}\x1b[0m`, `\x1b[1;36m${l2plain}\x1b[0m`];
   const l2 = `\x1b[2m${l2plain}\x1b[0m`;
@@ -446,6 +474,7 @@ export function buildRows(
         fresh: false,
         ver: p.cmd,
         title: p.title,
+        doing: "", // filled in refresh() from parseTranscriptTail; buildRows stays pure
         isSelf: p.paneId === selfPaneId,
         label,
       };
@@ -687,13 +716,32 @@ async function refresh(): Promise<void> {
   state.rows = buildRows(panes, state.prevScreens, cur, state.selfPane);
   state.prevScreens = cur;
 
+  const paneCwd = new Map(panes.map((p) => [p.paneId, p.path]));
+  const cwdCount = new Map<string, number>();
+  for (const cwd of paneCwd.values()) cwdCount.set(cwd, (cwdCount.get(cwd) ?? 0) + 1);
+
+  // Doing-line: prefer the hook-stamped exact transcript; else the newest .jsonl
+  // in the cwd, but ONLY when the cwd holds exactly one Claude (newest-mtime can't
+  // disambiguate a shared cwd — degrade to pane_title there).
+  const paneTranscript = new Map(panes.map((p) => [p.paneId, p.transcript]));
+  await Promise.all(
+    state.rows.map(async (r) => {
+      let tpath = paneTranscript.get(r.paneId);
+      if (!tpath) {
+        const cwd = paneCwd.get(r.paneId) ?? "";
+        if ((cwdCount.get(cwd) ?? 0) === 1) {
+          const name = await newestJsonlName(transcriptDir(cwd));
+          tpath = name ? join(transcriptDir(cwd), name) : undefined;
+        }
+      }
+      r.doing = tpath ? (await parseTranscriptTail(tpath)).doing : "";
+    }),
+  );
+
   // Idle clock: seed already-idle/unique-cwd panes from their transcript mtime,
   // then format each idle row's elapsed once it passes the threshold.
   const now = Date.now();
-  const paneCwd = new Map(panes.map((p) => [p.paneId, p.path]));
   const hookAt = new Map(panes.map((p) => [p.paneId, p.hookAt ?? null]));
-  const cwdCount = new Map<string, number>();
-  for (const cwd of paneCwd.values()) cwdCount.set(cwd, (cwdCount.get(cwd) ?? 0) + 1);
   // Pre-resolve mtimes only for panes trackIdle might seed from disk:
   // already-idle (prev not busy/waiting), unseeded, WITHOUT a hook timestamp, on a unique cwd.
   const mtimeCache = new Map<string, number | null>();

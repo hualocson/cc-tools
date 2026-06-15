@@ -28,6 +28,7 @@ const row = (over: Partial<Row> = {}): Row => ({
   timer: null,
   ver: "2.1.170",
   title: "review",
+  doing: "",
   isSelf: false,
   label: "bp#710",
   ...over,
@@ -49,11 +50,11 @@ test("formatRow: a quiet idle row's line 1 carries no color codes", () => {
   expect(l1).not.toContain("\x1b[");
 });
 
-test("formatRow: line 2 is dim and holds the title and version", () => {
-  const [l1, l2] = formatRow(row({ title: "review", ver: "2.1.170", label: "bp#704" }), false, 80);
+test("formatRow: line 2 is dim and holds the doing-line (or title fallback), no version", () => {
+  const [l1, l2] = formatRow(row({ title: "review", doing: "", ver: "2.1.170", label: "bp#704" }), false, 80);
   expect(l2).toContain("\x1b[2m"); // dim
-  expect(l2).toContain("review");
-  expect(l2).toContain("2.1.170");
+  expect(l2).toContain("review"); // title fallback when doing is ""
+  expect(l2).not.toContain("2.1.170"); // VER no longer shown on line 2
   const p1 = l1.replace(/\x1b\[[0-9;]*m/g, "");
   const p2 = l2.replace(/\x1b\[[0-9;]*m/g, "");
   expect(p2.indexOf("review")).toBe(p1.indexOf("bp#704")); // title aligns under the SESSION name
