@@ -268,6 +268,7 @@ export function reconcileState(
   prev: string | undefined,
   cur: string,
 ): { state: "busy" | "waiting" | "idle" | "unknown"; timer: string | null } {
+  // Timer parse kept in sync with classifyState (shared-helper refactor deferred).
   const m = cur.match(/\(((?:[0-9]+h )?(?:[0-9]+m )?[0-9]+s) · /);
   const timer = m ? m[1] : null;
   const active = /esc to interrupt/.test(cur) || timer !== null;
