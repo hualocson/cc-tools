@@ -40,6 +40,7 @@ export interface Row {
   ver: string;
   title: string;
   doing: string; // transcript-derived action line; falls back to title when ""
+  prompt: string; // pending user prompt during the idle→busy gap; "" when none
   isSelf: boolean;
   label: string; // SESSION column text; gets a ⟨w<n>⟩ suffix when the session repeats
   git?: GitState | null; // worktree git status, set in refresh() from the cache; undefined/null = none
@@ -48,6 +49,7 @@ export interface Row {
 const SESS_W = 38;
 const STATE_W = 10; // fixed left STATE column: "<symbol> <label>" (longest "● waiting" = 9) + gap
 const NAME_COL = STATE_W + 2; // SESSION column start = STATE column + 2-cell selection marker
+const PROMPT_GLYPH = ""; // Nerd Font user/prompt glyph, shown before a gap prompt
 
 // ─── idle-timer display tunables ────────────────────────────────────────────
 // Everything governing how an idle row's elapsed time is shown. All three here.
@@ -223,31 +225,35 @@ function styleRow1(line: string, stateClr: string, stateW: number, metricsW: num
 }
 
 /**
- * Render one session. A FLAT (single-pane) session is TWO lines: line 1 = a colored
- * fixed-width STATE column ("<symbol> <label>", e.g. "● busy") + selection marker +
- * SESSION label (left) + a right-aligned dimmed metrics cluster (branch `⎇`, then git
- * `✎↑↓`); line 2 (dim, indented to the SESSION column) = the doing-line
- * (transcript-derived action; falls back to pane title when empty) + " (you)", with the
- * elapsed timer flush-right on this same line so the action and its duration read
- * together (Variant C). VER is no longer shown on line 2. A GROUPED child is ONE line (the empty second slot is dropped
- * by the caller): STATE column + a 1-tab nest + "w<n>" tag + doing-line (falls back to
- * title), own elapsed flush-right and dimmed — git/branch live on the session
- * header, not repeated per pane. Selection wins (bold-cyan); else the STATE column
- * carries the state color (blue busy, bold-yellow waiting, green fresh-idle) and metrics
- * stay dim. Pure.
+ * Render one session into 2–3 physical lines (returned in order; `itemHeight` must
+ * agree). A FLAT (single-pane) session is line 1 = a colored fixed-width STATE column
+ * ("<symbol> <label>", e.g. "● busy") + selection marker + SESSION label (left) + a
+ * right-aligned dimmed metrics cluster (branch `⎇`, then git `✎↑↓`). The doing-lines
+ * follow, dim and indented to the SESSION column:
+ *   - busy WITH a prompt → TWO lines: line 2 = `<glyph> <user prompt>` (+ elapsed
+ *     flush-right), line 3 = `<spinner> <live agent action>`. So a scan reads "what it
+ *     was told to do" above "what it's doing right now".
+ *   - otherwise → ONE line: the action (transcript `doing`, falling back to pane title)
+ *     + " (you)", with elapsed flush-right and the busy spinner prefixed.
+ * A GROUPED child mirrors this one nest-tab in, prefixed with a "w<n>" tag instead of
+ * the SESSION label: one line normally, two lines (prompt then spinner+action) while
+ * busy-with-a-prompt. Selection wins (bold-cyan); else the STATE column carries the
+ * state color (blue busy, bold-yellow waiting, green fresh-idle), doing-lines dim. Pure.
  */
-export function formatRow(r: Row, selected: boolean, cols: number, grouped = false, spinner = ""): [string, string] {
+export function formatRow(r: Row, selected: boolean, cols: number, grouped = false, spinner = ""): string[] {
   const you = r.isSelf ? " (you)" : "";
-  // Loading indicator: a spinner frame prefixed to a BUSY row's doing-line so an
-  // actively-working agent reads as in-motion. "" (the default / non-busy) renders nothing.
+  // Loading spinner — prefixed to the BUSY agent-action line so it reads as in-motion.
   const spin = r.state === "busy" && spinner ? spinner + " " : "";
   const spinW = [...spin].length;
+  // While busy with a captured prompt, the prompt gets its own line above the live
+  // action; otherwise the doing-line is just the action (the prompt is hidden).
+  const showPrompt = r.state === "busy" && !!r.prompt;
+  const promptText = `${PROMPT_GLYPH} ${r.prompt}`;
+  const actionText = ((r.doing || r.title) || "—") + you;
+  const dimOrCyan = (s: string) => (selected ? `\x1b[1;36m${s}\x1b[0m` : `\x1b[2m${s}\x1b[0m`);
 
-  // A grouped child renders as ONE line: STATE column + a 1-tab (2-space) nest +
-  // window tag + the doing-line (transcript action, falling back to title), with its
-  // own elapsed flush-right and dimmed. The nest indents the child one tab past the
-  // SESSION column so it reads as grouped under its header. Git/branch live on the
-  // header, omitted here.
+  // A grouped child nests one tab past the SESSION column under its session header,
+  // tagged "w<n>"; git/branch live on the header, omitted here.
   if (grouped) {
     const lead = stateCell(r.state, r.fresh); // fixed-width STATE column at col 0
     const marker = selected ? "▸ " : "  ";
@@ -255,36 +261,54 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
     const win = "w" + r.windowIndex + "  ";
     const elapsedCell = r.timer ? "  " + r.timer : "";
     const elapsedW = [...elapsedCell].length;
-    const budget = Math.max(1, cols - STATE_W - [...marker].length - nest.length - [...win].length - spinW - elapsedW);
-    const doing = fit(((r.doing || r.title) || "—") + you, budget);
-    const plain = truncate(lead + marker + nest + win + spin + doing + elapsedCell, cols);
-    if (selected) return [`\x1b[1;36m${plain}\x1b[0m`, ""];
-    return [styleRow1(plain, stateColor(r.state, r.fresh), STATE_W, elapsedW), ""];
+    const leadW = STATE_W + [...marker].length + nest.length + [...win].length;
+    const styleLead = (s: string) =>
+      selected ? `\x1b[1;36m${s}\x1b[0m` : styleRow1(s, stateColor(r.state, r.fresh), STATE_W, elapsedW);
+    if (showPrompt) {
+      const budget = Math.max(1, cols - leadW - elapsedW);
+      const lineA = truncate(lead + marker + nest + win + fit(promptText, budget) + elapsedCell, cols);
+      // (spin || "  ") keeps a 2-cell gutter so the action aligns under the prompt
+      // text even on a frame where the spinner is momentarily empty.
+      const lineB = truncate(" ".repeat(leadW) + (spin || "  ") + actionText, cols);
+      return [styleLead(lineA), dimOrCyan(lineB)];
+    }
+    const budget = Math.max(1, cols - leadW - spinW - elapsedW);
+    const plain = truncate(lead + marker + nest + win + spin + fit(actionText, budget) + elapsedCell, cols);
+    return [styleLead(plain)];
   }
 
   const lead = stateCell(r.state, r.fresh); // fixed-width STATE column at col 0
   const marker = selected ? "▸ " : "  ";
   const branch = formatBranch(r.git?.branch);
   const git = r.git ? formatGitState(r.git) : "";
-  // Variant C: elapsed moves OFF line 1 (only branch + git stay) and pairs with
-  // the doing-line on line 2, so "doing X · for 1m12s" reads together.
+  // Variant C: elapsed moves OFF line 1 (only branch + git stay) and pairs with the
+  // first doing-line so "doing X · for 1m12s" reads together.
   const metrics = [branch, git].filter(Boolean).join("  ");
   const metricsCell = metrics ? "  " + metrics : ""; // 2-space min gap from the label
   const metricsW = [...metricsCell].length;
-  const budget = Math.max(1, cols - STATE_W - [...marker].length - metricsW);
-  const ident = fitSessionLabel(r.label, budget);
+  const lblBudget = Math.max(1, cols - STATE_W - [...marker].length - metricsW);
+  const ident = fitSessionLabel(r.label, lblBudget);
   const l1plain = truncate(lead + marker + ident + metricsCell, cols);
+  const l1 = selected
+    ? `\x1b[1;36m${l1plain}\x1b[0m`
+    : styleRow1(l1plain, stateColor(r.state, r.fresh), STATE_W, metricsW);
 
-  // Line 2: the doing-line on the left, its elapsed flush-right (mirrors the
-  // grouped child layout). fit() pads the doing to push the timer to the edge.
   const elapsedCell = r.timer ? "  " + r.timer : "";
   const elapsedW = [...elapsedCell].length;
-  const doingBudget = Math.max(0, cols - NAME_COL - spinW - elapsedW);
-  const l2plain = truncate(" ".repeat(NAME_COL) + spin + fit((r.doing || r.title) + you, doingBudget) + elapsedCell, cols);
 
-  if (selected) return [`\x1b[1;36m${l1plain}\x1b[0m`, `\x1b[1;36m${l2plain}\x1b[0m`];
-  const l2 = `\x1b[2m${l2plain}\x1b[0m`;
-  return [styleRow1(l1plain, stateColor(r.state, r.fresh), STATE_W, metricsW), l2];
+  if (showPrompt) {
+    // Line 2: the prompt (glyph, no spinner) + elapsed flush-right.
+    const promptBudget = Math.max(0, cols - NAME_COL - elapsedW);
+    const promptPlain = truncate(" ".repeat(NAME_COL) + fit(promptText, promptBudget) + elapsedCell, cols);
+    // Line 3: the spinner + live agent action (no elapsed — it pairs with the prompt).
+    // (spin || "  ") keeps a 2-cell gutter so the action aligns under the prompt text.
+    const actionPlain = truncate(" ".repeat(NAME_COL) + (spin || "  ") + actionText, cols);
+    return [l1, dimOrCyan(promptPlain), dimOrCyan(actionPlain)];
+  }
+  // Single doing-line: spinner + action, elapsed flush-right.
+  const doingBudget = Math.max(0, cols - NAME_COL - spinW - elapsedW);
+  const l2plain = truncate(" ".repeat(NAME_COL) + spin + fit(actionText, doingBudget) + elapsedCell, cols);
+  return [l1, dimOrCyan(l2plain)];
 }
 
 export type DisplayLine =
@@ -323,10 +347,15 @@ export function buildDisplay(rows: Row[]): DisplayLine[] {
 }
 
 /**
- * Physical line height of a display item: a header is 1 line, a grouped child is 1
- * (the session context lives in its header), and a flat row is 2.
+ * Physical line height of a display item, matching `formatRow`'s line count: a header
+ * is 1; a grouped child is 1 (2 while busy-with-a-prompt); a flat row is 2 (3 while
+ * busy-with-a-prompt — the extra line is the live agent action below the prompt).
  */
-const itemHeight = (d: DisplayLine): number => (d.kind === "header" ? 1 : d.grouped ? 1 : 2);
+const itemHeight = (d: DisplayLine): number => {
+  if (d.kind === "header") return 1;
+  const base = d.grouped ? 1 : 2;
+  return base + (d.row.state === "busy" && d.row.prompt ? 1 : 0);
+};
 
 /** Count of whole items from `top` whose cumulative height fits in `H` (≥1 item). */
 function fitCount(display: DisplayLine[], top: number, H: number): number {
@@ -437,9 +466,8 @@ export function renderFrame(visible: DisplayLine[], cursorPane: string, cols: nu
       if (d.kind === "header") {
         lines.push(formatHeader(d, cols));
       } else {
-        const [l1, l2] = formatRow(d.row, d.row.paneId === cursorPane, cols, d.grouped, spinner);
-        lines.push(l1); // line 1
-        if (!d.grouped) lines.push(l2); // grouped children are one line
+        // formatRow returns 2–3 lines (3 when busy-with-a-prompt); push them all.
+        for (const l of formatRow(d.row, d.row.paneId === cursorPane, cols, d.grouped, spinner)) lines.push(l);
       }
     }
   }
@@ -486,6 +514,7 @@ export function buildRows(
         ver: p.cmd,
         title: p.title,
         doing: "", // filled in refresh() from parseTranscriptTail; buildRows stays pure
+        prompt: "", // ditto — the gap prompt, filled in refresh()
         isSelf: p.paneId === selfPaneId,
         label,
       };
@@ -750,7 +779,9 @@ async function refresh(): Promise<void> {
           tpath = newest ? join(dir, newest.name) : undefined;
         }
       }
-      r.doing = tpath ? (await parseTranscriptTail(tpath)).doing : "";
+      const info = tpath ? await parseTranscriptTail(tpath) : null;
+      r.doing = info ? info.doing : "";
+      r.prompt = info ? info.prompt : "";
     }),
   );
 

@@ -2,7 +2,7 @@
 // Creates throwaway tmux sessions (named cctest-*) and tears them down after.
 
 import { afterAll, expect, test } from "bun:test";
-import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isWaitingPrompt, newestJsonl, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, setPaneTranscript, transcriptPathFromEvent, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, emptyTailAcc, foldTail, accInfo, parseTailLine, parseTranscriptTail, type GitState, type Pane } from "../src/claude-tmux.ts";
+import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isWaitingPrompt, newestJsonl, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, setPaneTranscript, transcriptPathFromEvent, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, emptyTailAcc, foldTail, accInfo, parseTailLine, parseTranscriptTail, cleanPrompt, type GitState, type Pane } from "../src/claude-tmux.ts";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
@@ -761,6 +761,10 @@ test("claudePanes transcript field: empty option → undefined", async () => {
   expect(panes.every((p) => p.transcript === undefined || typeof p.transcript === "string")).toBe(true);
 });
 
+test("emptyTailAcc + accInfo: prompt defaults to ''", () => {
+  expect(accInfo(emptyTailAcc()).prompt).toBe("");
+});
+
 test("foldTail: assistant tool_use → doing 'Name  arg' by priority", () => {
   const acc = emptyTailAcc();
   foldTail(acc, { type: "assistant", message: { role: "assistant", content: [
@@ -806,6 +810,64 @@ test("foldTail: meta + unknown + malformed entries are ignored for doing", () =>
   expect(accInfo(acc).doing).toBe("hello"); // unchanged by the trailing meta/unknown
 });
 
+test("foldTail: typed user prompt sets prompt and persists across later assistant entries", () => {
+  const acc = emptyTailAcc();
+  foldTail(acc, { type: "assistant", message: { role: "assistant", content: [
+    { type: "tool_use", name: "Edit", input: { file_path: "/x/a.ts" } }] } });
+  expect(accInfo(acc).doing).toBe("Edit  /x/a.ts");
+  expect(accInfo(acc).prompt).toBe("");
+
+  foldTail(acc, { type: "user", promptSource: "typed", message: { role: "user", content: [
+    { type: "text", text: "now refactor the idle clock" }] } });
+  expect(accInfo(acc).prompt).toBe("now refactor the idle clock");
+  expect(accInfo(acc).doing).toBe("Edit  /x/a.ts"); // doing still the prior action
+
+  // The agent acts: doing advances, but the prompt PERSISTS for the whole turn
+  // (the render layer hides it once the pane goes idle, not on the first action).
+  foldTail(acc, { type: "assistant", message: { role: "assistant", content: [
+    { type: "tool_use", name: "Read", input: { file_path: "/x/b.ts" } }] } });
+  expect(accInfo(acc).prompt).toBe("now refactor the idle clock"); // still the task
+  expect(accInfo(acc).doing).toBe("Read  /x/b.ts");
+
+  // A new typed prompt replaces it.
+  foldTail(acc, { type: "user", promptSource: "typed", message: { role: "user", content: [
+    { type: "text", text: "next task" }] } });
+  expect(accInfo(acc).prompt).toBe("next task");
+});
+
+test("foldTail: a typed prompt with STRING content (the real transcript shape) sets prompt", () => {
+  // Real Claude transcripts store a typed user message's content as a plain
+  // string, not a content-block array. The fold must handle that shape.
+  const acc = emptyTailAcc();
+  foldTail(acc, { type: "user", promptSource: "typed", message: { role: "user", content: "how to smoke test it" } });
+  expect(accInfo(acc).prompt).toBe("how to smoke test it");
+});
+
+test("foldTail: queued promptSource is treated like typed", () => {
+  const acc = emptyTailAcc();
+  foldTail(acc, { type: "user", promptSource: "queued", message: { role: "user", content: [
+    { type: "text", text: "queued message" }] } });
+  expect(accInfo(acc).prompt).toBe("queued message");
+});
+
+test("foldTail: system promptSource and tool_result do NOT set/clear prompt", () => {
+  const acc = emptyTailAcc();
+  foldTail(acc, { type: "user", promptSource: "typed", message: { role: "user", content: [
+    { type: "text", text: "real prompt" }] } });
+  expect(accInfo(acc).prompt).toBe("real prompt");
+
+  // a system injection must not overwrite the pending prompt
+  foldTail(acc, { type: "user", promptSource: "system", message: { role: "user", content: [
+    { type: "text", text: "<task-notification>...</task-notification>" }] } });
+  expect(accInfo(acc).prompt).toBe("real prompt");
+
+  // a tool_result is the agent's own loop — it must not clear the prompt, only count errors
+  foldTail(acc, { type: "user", message: { role: "user", content: [
+    { type: "tool_result", is_error: true }] } });
+  expect(accInfo(acc).prompt).toBe("real prompt");
+  expect(accInfo(acc).errors).toBe(1);
+});
+
 test("parseTailLine tolerates blank and garbage", () => {
   expect(parseTailLine("")).toBe(null);
   expect(parseTailLine("   ")).toBe(null);
@@ -832,12 +894,29 @@ test("parseTranscriptTail: extracts doing, mtime-gates, reads only the delta", a
   const info = await parseTranscriptTail(f);
   expect(info.doing).toBe("✓ done");
   expect(info.turns).toBe(2);
+
+  // typed user line appended → prompt is set after delta read
+  const u1 = JSON.stringify({ type: "user", promptSource: "typed", message: { role: "user", content: [{ type: "text", text: "hello there" }] } });
+  writeFileSync(f, a1 + "\n" + a2 + "\n" + u1 + "\n");
+  utimesSync(f, new Date(3_000_000), new Date(3_000_000));
+  const info2 = await parseTranscriptTail(f);
+  expect(info2.prompt).toBe("hello there");
+
+  // following assistant line → prompt PERSISTS across the delta (the agent's
+  // action advances `doing`, but the prompt stays until a new prompt replaces it)
+  const a3 = JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "working" }] } });
+  writeFileSync(f, a1 + "\n" + a2 + "\n" + u1 + "\n" + a3 + "\n");
+  utimesSync(f, new Date(4_000_000), new Date(4_000_000));
+  const info3 = await parseTranscriptTail(f);
+  expect(info3.prompt).toBe("hello there");
+  expect(info3.doing).toBe("working");
+
   rmSync(dir, { recursive: true, force: true });
 });
 
 test("parseTranscriptTail: missing file → empty TailInfo", async () => {
   const info = await parseTranscriptTail(join(tmpdir(), "nope-" + process.pid, "x.jsonl"));
-  expect(info).toEqual({ doing: "", mode: null, turns: 0, errors: 0 });
+  expect(info).toEqual({ doing: "", prompt: "", mode: null, turns: 0, errors: 0 });
 });
 
 test("parseTranscriptTail: shrunk file resets and re-parses from top", async () => {
@@ -901,4 +980,36 @@ test("parseTranscriptTail: multibyte content keeps the byte offset aligned acros
   expect(info.doing).toBe("next"); // offset resumed at the correct byte boundary after multibyte line
   expect(info.turns).toBe(2);
   rmSync(dir, { recursive: true, force: true });
+});
+
+test("cleanPrompt: string content → first non-empty line, whitespace collapsed", () => {
+  expect(cleanPrompt("  refactor the   idle clock  ")).toBe("refactor the idle clock");
+  expect(cleanPrompt("\n\nsecond line is first\nthird")).toBe("second line is first");
+});
+
+test("cleanPrompt: array content → first text block", () => {
+  expect(cleanPrompt([{ type: "text", text: "do the thing" }])).toBe("do the thing");
+  expect(cleanPrompt([{ type: "image" }, { type: "text", text: "after image" }])).toBe("after image");
+});
+
+test("cleanPrompt: slash command → the command, not its expansion", () => {
+  const c = "<command-name>/code-review</command-name>\n<command-message>review</command-message>\n<command-args>ultra</command-args>";
+  expect(cleanPrompt(c)).toBe("/code-review");
+});
+
+test("cleanPrompt: wrapper/noise blocks stripped", () => {
+  const c = "<system-reminder>bg context</system-reminder>\nreal prompt here";
+  expect(cleanPrompt(c)).toBe("real prompt here");
+  const caveat = "<local-command-caveat>Caveat: ...</local-command-caveat>\n<local-command-stdout></local-command-stdout>";
+  expect(cleanPrompt(caveat)).toBe("");
+});
+
+test("cleanPrompt: empty command-name falls through to the real text", () => {
+  expect(cleanPrompt("<command-name>   </command-name>\nreal prompt here")).toBe("real prompt here");
+});
+
+test("cleanPrompt: empty / no extractable text → ''", () => {
+  expect(cleanPrompt("")).toBe("");
+  expect(cleanPrompt([{ type: "image" }])).toBe("");
+  expect(cleanPrompt(undefined)).toBe("");
 });

@@ -29,6 +29,7 @@ const row = (over: Partial<Row> = {}): Row => ({
   ver: "2.1.170",
   title: "review",
   doing: "",
+  prompt: "",
   isSelf: false,
   label: "bp#710",
   ...over,
@@ -554,4 +555,92 @@ test("formatRow: a fresh idle row with git greens the STATE column, not git", ()
   const greened = l1.slice(l1.indexOf("\x1b[32m"), l1.indexOf("\x1b[0m"));
   expect(greened).toContain("idle"); // the whole "<glyph> idle" label is greened, not just the glyph
   expect(l1).toContain("✎1"); // git rendered (dimmed), not greened
+});
+
+test("formatRow: a busy pane shows the glyph+prompt, overriding the live action", () => {
+  const [, l2] = formatRow(row({ state: "busy", doing: "Edit  /x/a.ts", prompt: "refactor the idle clock" }), false, 80);
+  const plain = l2.replace(/\x1b\[[0-9;]*m/g, "");
+  expect(plain).toContain(" refactor the idle clock"); // U+EDC5 glyph + prompt
+  expect(plain).not.toContain("Edit  /x/a.ts"); // the prompt overrides the stale action
+});
+
+test("formatRow: an idle pane hides the prompt and reverts to doing/title", () => {
+  const [, l2] = formatRow(row({ state: "idle", doing: "Edit  /x/a.ts", prompt: "refactor the idle clock" }), false, 80);
+  const plain = l2.replace(/\x1b\[[0-9;]*m/g, "");
+  expect(plain).toContain("Edit  /x/a.ts"); // idle → last action as a completion cue
+  expect(plain).not.toContain("refactor the idle clock"); // prompt hidden once idle
+});
+
+test("formatRow: busy with no prompt → falls back to doing/title", () => {
+  const [, l2] = formatRow(row({ state: "busy", doing: "Edit  /x/a.ts", prompt: "" }), false, 80);
+  const plain = l2.replace(/\x1b\[[0-9;]*m/g, "");
+  expect(plain).toContain("Edit  /x/a.ts");
+  expect(plain).not.toContain(""); // the U+EDC5 prompt glyph must be absent
+});
+
+test("formatRow grouped: a busy pane shows the glyph+prompt over the action", () => {
+  const [l1] = formatRow(row({ state: "busy", doing: "Edit  /x/a.ts", prompt: "refactor the idle clock" }), false, 80, true);
+  const plain = l1.replace(/\x1b\[[0-9;]*m/g, "");
+  expect(plain).toContain(" refactor the idle clock"); // U+EDC5 glyph + prompt
+  expect(plain).not.toContain("Edit  /x/a.ts"); // prompt overrides the stale action
+});
+
+test("formatRow: busy with a prompt → 3 lines, spinner on the action line not the prompt line", () => {
+  const lines = formatRow(row({ state: "busy", doing: "Bash  run suite", prompt: "fix the bug" }), false, 80, false, "X");
+  const p = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
+  expect(lines.length).toBe(3); // header, prompt, action
+  expect(p(lines[1])).toContain("fix the bug"); // line 2 = the prompt
+  expect(p(lines[1])).not.toContain("X "); // no spinner on the prompt line
+  expect(p(lines[1])).not.toContain("Bash  run suite"); // the action is NOT on the prompt line
+  expect(p(lines[2])).toContain("X Bash  run suite"); // line 3 = spinner + live agent action
+});
+
+test("formatRow: idle with a prompt → 2 lines (prompt hidden, action only)", () => {
+  const lines = formatRow(row({ state: "idle", doing: "Bash  run suite", prompt: "fix the bug" }), false, 80);
+  const p = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
+  expect(lines.length).toBe(2);
+  expect(p(lines[1])).toContain("Bash  run suite");
+  expect(p(lines[1])).not.toContain("fix the bug");
+});
+
+test("formatRow grouped: busy with a prompt → 2 lines (prompt then spinner+action)", () => {
+  const lines = formatRow(row({ state: "busy", doing: "Bash  run suite", prompt: "fix the bug" }), false, 80, true, "X");
+  const p = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
+  expect(lines.length).toBe(2);
+  expect(p(lines[0])).toContain("fix the bug"); // prompt on the lead line
+  expect(p(lines[0])).toContain("w1"); // window tag stays on the lead line
+  expect(p(lines[0])).not.toContain("X "); // no spinner on the prompt line
+  expect(p(lines[1])).toContain("X Bash  run suite"); // action on the continuation line
+});
+
+test("formatRow grouped: idle → still a single line", () => {
+  const lines = formatRow(row({ state: "idle", doing: "Bash  run suite" }), false, 80, true);
+  expect(lines.length).toBe(1);
+});
+
+test("formatRow grouped: action aligns under the prompt text (2-cell gutter, no spinner)", () => {
+  const lines = formatRow(row({ state: "busy", doing: "Bash  run suite", prompt: "fix the bug" }), false, 80, true); // no spinner
+  const p = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
+  const promptCol = p(lines[0]).indexOf("fix the bug");
+  const actionCol = p(lines[1]).indexOf("Bash  run suite");
+  expect(promptCol).toBeGreaterThan(0);
+  expect(actionCol).toBe(promptCol); // action text sits directly under the prompt text
+});
+
+test("formatRow grouped + selected: busy with prompt → both lines bold-cyan, marker on the lead line", () => {
+  const lines = formatRow(row({ state: "busy", doing: "Bash  run suite", prompt: "fix the bug" }), true, 80, true, "X");
+  expect(lines.length).toBe(2);
+  expect(lines[0]).toContain("\x1b[1;36m"); // bold cyan on the lead line
+  expect(lines[1]).toContain("\x1b[1;36m"); // and on the continuation line
+  const p0 = lines[0].replace(/\x1b\[[0-9;]*m/g, "");
+  expect(p0).toContain("▸ "); // selection marker on the lead line
+  expect(p0).toContain("w1"); // window tag retained
+});
+
+test("formatRow: action aligns under the prompt text on a flat busy row (no-spinner gutter)", () => {
+  const lines = formatRow(row({ state: "busy", doing: "Bash  run suite", prompt: "fix the bug" }), false, 80); // no spinner
+  const p = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
+  const promptCol = p(lines[1]).indexOf("fix the bug");
+  const actionCol = p(lines[2]).indexOf("Bash  run suite");
+  expect(actionCol).toBe(promptCol); // action under prompt on the flat 3-line layout
 });

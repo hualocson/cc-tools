@@ -367,6 +367,7 @@ export async function newestTranscriptMtime(cwd: string): Promise<number | null>
 /** Extracted summary of a transcript tail; see parseTranscriptTail. */
 export interface TailInfo {
   doing: string; // rendered action line; "" when nothing extractable
+  prompt: string; // pending user prompt for the idle→busy gap; "" when none
   mode: string | null; // last `mode` entry value (normal | plan | acceptEdits | …)
   turns: number; // assistant-message count
   errors: number; // trailing consecutive tool_result.is_error===true count
@@ -375,13 +376,14 @@ export interface TailInfo {
 /** Mutable fold state for streaming a transcript; accInfo projects it. */
 export interface TailAcc {
   doing: string; // doing candidate from the most recent assistant message
+  pendingPrompt: string; // most recent typed/queued user prompt; persists until the next one
   mode: string | null;
   turns: number;
   errors: number;
 }
 
 export function emptyTailAcc(): TailAcc {
-  return { doing: "", mode: null, turns: 0, errors: 0 };
+  return { doing: "", pendingPrompt: "", mode: null, turns: 0, errors: 0 };
 }
 
 /** Parse one JSONL line; null on blank/garbage (the schema is Claude-internal). */
@@ -407,10 +409,54 @@ export function toolArg(input: unknown): string {
 }
 
 /**
+ * Render a user entry's message.content into a one-line prompt label for the
+ * doing-line. A slash command (`<command-name>/foo</command-name>`) collapses to
+ * just `/foo` — never its expansion. Otherwise known wrapper/noise blocks
+ * (system-reminders, local-command stdout/caveats, command message/args) are
+ * stripped, then the first non-empty line is returned with internal whitespace
+ * collapsed. "" when nothing usable remains. Pure.
+ */
+export function cleanPrompt(content: unknown): string {
+  let text = "";
+  if (typeof content === "string") {
+    text = content;
+  } else if (Array.isArray(content)) {
+    const block = content.find((c) => c?.type === "text" && typeof c.text === "string");
+    text = block ? (block.text as string) : "";
+  }
+  if (!text) return "";
+
+  // The command-name check intentionally precedes stripping: a slash command's
+  // <command-name> collapses to just the command, ignoring its expansion. Fall
+  // through to strip-and-extract if the tag is somehow empty.
+  const cmd = text.match(/<command-name>([^<]*)<\/command-name>/);
+  if (cmd) {
+    const name = cmd[1].trim();
+    if (name) return name;
+  }
+
+  const stripped = text
+    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "")
+    .replace(/<local-command-stdout>[\s\S]*?<\/local-command-stdout>/g, "")
+    .replace(/<local-command-caveat>[\s\S]*?<\/local-command-caveat>/g, "")
+    .replace(/<command-name>[\s\S]*?<\/command-name>/g, "")
+    .replace(/<command-message>[\s\S]*?<\/command-message>/g, "")
+    .replace(/<command-args>[\s\S]*?<\/command-args>/g, "");
+
+  const firstLine = stripped.split("\n").map((s) => s.trim()).find((s) => s) ?? "";
+  return firstLine.replace(/\s+/g, " ");
+}
+
+/**
  * Fold one parsed transcript entry into the accumulator. Recognises assistant /
  * user / mode entries; ignores meta (last-prompt, ai-title) and unknown types.
  * `doing` is recomputed from each assistant message: its last content block —
  * a tool_use → "<Name>  <arg>", else a text block → first non-empty line.
+ * `pendingPrompt` holds the most recent typed/queued (human-originated) user
+ * prompt; it persists until the next such prompt replaces it (the render layer
+ * surfaces it only while the pane is busy, reverting to `doing` once idle).
+ * Source "system" (task-notifications etc.) and tool_result entries leave it
+ * unchanged.
  */
 export function foldTail(acc: TailAcc, e: any): void {
   if (!e || typeof e !== "object") return;
@@ -435,15 +481,23 @@ export function foldTail(acc: TailAcc, e: any): void {
     }
     return;
   }
-  if (e.type === "user" && Array.isArray(content)) {
-    for (const c of content) {
-      if (c?.type === "tool_result") acc.errors = c.is_error === true ? acc.errors + 1 : 0;
+  if (e.type === "user") {
+    // A typed/queued prompt's content is usually a plain string (real transcript
+    // shape), occasionally a content-block array — cleanPrompt handles both.
+    if (e.promptSource === "typed" || e.promptSource === "queued") {
+      acc.pendingPrompt = cleanPrompt(content);
+    }
+    // tool_result error counting only applies to the array (agent-loop) shape.
+    if (Array.isArray(content)) {
+      for (const c of content) {
+        if (c?.type === "tool_result") acc.errors = c.is_error === true ? acc.errors + 1 : 0;
+      }
     }
   }
 }
 
 export function accInfo(acc: TailAcc): TailInfo {
-  return { doing: acc.doing, mode: acc.mode, turns: acc.turns, errors: acc.errors };
+  return { doing: acc.doing, prompt: acc.pendingPrompt, mode: acc.mode, turns: acc.turns, errors: acc.errors };
 }
 
 const tailCache = new Map<string, { mtime: number; size: number; offset: number; acc: TailAcc }>();
@@ -473,7 +527,7 @@ async function readTranscriptTail(path: string): Promise<TailInfo> {
     const s = await stat(path);
     st = { mtimeMs: s.mtimeMs, size: s.size };
   } catch {
-    return { doing: "", mode: null, turns: 0, errors: 0 };
+    return { doing: "", prompt: "", mode: null, turns: 0, errors: 0 };
   }
   let entry = tailCache.get(path);
   if (entry && entry.mtime === st.mtimeMs && entry.size === st.size) {
