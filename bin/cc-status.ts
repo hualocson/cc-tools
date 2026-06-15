@@ -717,6 +717,7 @@ const HELP = `cc-status — live monitor + control center for Claude tmux sessio
 
 In the monitor:
   ↑/↓ or k/j   move the selection
+  /            fuzzy-filter the list (Ctrl-J/K move · ↵ jump · Esc clear)
   Enter        switch the tmux client to the selected pane
   m            compose a message to it (Enter = newline, Ctrl-D = send, Esc = cancel)
   q / Ctrl-C   quit
