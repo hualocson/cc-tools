@@ -617,3 +617,30 @@ test("formatRow grouped: idle → still a single line", () => {
   const lines = formatRow(row({ state: "idle", doing: "Bash  run suite" }), false, 80, true);
   expect(lines.length).toBe(1);
 });
+
+test("formatRow grouped: action aligns under the prompt text (2-cell gutter, no spinner)", () => {
+  const lines = formatRow(row({ state: "busy", doing: "Bash  run suite", prompt: "fix the bug" }), false, 80, true); // no spinner
+  const p = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
+  const promptCol = p(lines[0]).indexOf("fix the bug");
+  const actionCol = p(lines[1]).indexOf("Bash  run suite");
+  expect(promptCol).toBeGreaterThan(0);
+  expect(actionCol).toBe(promptCol); // action text sits directly under the prompt text
+});
+
+test("formatRow grouped + selected: busy with prompt → both lines bold-cyan, marker on the lead line", () => {
+  const lines = formatRow(row({ state: "busy", doing: "Bash  run suite", prompt: "fix the bug" }), true, 80, true, "X");
+  expect(lines.length).toBe(2);
+  expect(lines[0]).toContain("\x1b[1;36m"); // bold cyan on the lead line
+  expect(lines[1]).toContain("\x1b[1;36m"); // and on the continuation line
+  const p0 = lines[0].replace(/\x1b\[[0-9;]*m/g, "");
+  expect(p0).toContain("▸ "); // selection marker on the lead line
+  expect(p0).toContain("w1"); // window tag retained
+});
+
+test("formatRow: action aligns under the prompt text on a flat busy row (no-spinner gutter)", () => {
+  const lines = formatRow(row({ state: "busy", doing: "Bash  run suite", prompt: "fix the bug" }), false, 80); // no spinner
+  const p = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
+  const promptCol = p(lines[1]).indexOf("fix the bug");
+  const actionCol = p(lines[2]).indexOf("Bash  run suite");
+  expect(actionCol).toBe(promptCol); // action under prompt on the flat 3-line layout
+});

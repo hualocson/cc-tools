@@ -267,7 +267,9 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
     if (showPrompt) {
       const budget = Math.max(1, cols - leadW - elapsedW);
       const lineA = truncate(lead + marker + nest + win + fit(promptText, budget) + elapsedCell, cols);
-      const lineB = truncate(" ".repeat(leadW) + spin + actionText, cols);
+      // (spin || "  ") keeps a 2-cell gutter so the action aligns under the prompt
+      // text even on a frame where the spinner is momentarily empty.
+      const lineB = truncate(" ".repeat(leadW) + (spin || "  ") + actionText, cols);
       return [styleLead(lineA), dimOrCyan(lineB)];
     }
     const budget = Math.max(1, cols - leadW - spinW - elapsedW);
@@ -299,7 +301,8 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
     const promptBudget = Math.max(0, cols - NAME_COL - elapsedW);
     const promptPlain = truncate(" ".repeat(NAME_COL) + fit(promptText, promptBudget) + elapsedCell, cols);
     // Line 3: the spinner + live agent action (no elapsed — it pairs with the prompt).
-    const actionPlain = truncate(" ".repeat(NAME_COL) + spin + actionText, cols);
+    // (spin || "  ") keeps a 2-cell gutter so the action aligns under the prompt text.
+    const actionPlain = truncate(" ".repeat(NAME_COL) + (spin || "  ") + actionText, cols);
     return [l1, dimOrCyan(promptPlain), dimOrCyan(actionPlain)];
   }
   // Single doing-line: spinner + action, elapsed flush-right.
