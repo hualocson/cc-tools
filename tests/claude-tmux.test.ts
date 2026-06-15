@@ -810,7 +810,7 @@ test("foldTail: meta + unknown + malformed entries are ignored for doing", () =>
   expect(accInfo(acc).doing).toBe("hello"); // unchanged by the trailing meta/unknown
 });
 
-test("foldTail: typed user prompt sets prompt, leaves stale doing; assistant clears it", () => {
+test("foldTail: typed user prompt sets prompt and persists across later assistant entries", () => {
   const acc = emptyTailAcc();
   foldTail(acc, { type: "assistant", message: { role: "assistant", content: [
     { type: "tool_use", name: "Edit", input: { file_path: "/x/a.ts" } }] } });
@@ -819,13 +819,20 @@ test("foldTail: typed user prompt sets prompt, leaves stale doing; assistant cle
 
   foldTail(acc, { type: "user", promptSource: "typed", message: { role: "user", content: [
     { type: "text", text: "now refactor the idle clock" }] } });
-  expect(accInfo(acc).prompt).toBe("now refactor the idle clock"); // gap: show the prompt
+  expect(accInfo(acc).prompt).toBe("now refactor the idle clock");
   expect(accInfo(acc).doing).toBe("Edit  /x/a.ts"); // doing still the prior action
 
+  // The agent acts: doing advances, but the prompt PERSISTS for the whole turn
+  // (the render layer hides it once the pane goes idle, not on the first action).
   foldTail(acc, { type: "assistant", message: { role: "assistant", content: [
     { type: "tool_use", name: "Read", input: { file_path: "/x/b.ts" } }] } });
-  expect(accInfo(acc).prompt).toBe(""); // agent acted → gap over
+  expect(accInfo(acc).prompt).toBe("now refactor the idle clock"); // still the task
   expect(accInfo(acc).doing).toBe("Read  /x/b.ts");
+
+  // A new typed prompt replaces it.
+  foldTail(acc, { type: "user", promptSource: "typed", message: { role: "user", content: [
+    { type: "text", text: "next task" }] } });
+  expect(accInfo(acc).prompt).toBe("next task");
 });
 
 test("foldTail: queued promptSource is treated like typed", () => {
@@ -846,7 +853,7 @@ test("foldTail: system promptSource and tool_result do NOT set/clear prompt", ()
     { type: "text", text: "<task-notification>...</task-notification>" }] } });
   expect(accInfo(acc).prompt).toBe("real prompt");
 
-  // a tool_result is the agent's own loop — it must not clear the gap, only count errors
+  // a tool_result is the agent's own loop — it must not clear the prompt, only count errors
   foldTail(acc, { type: "user", message: { role: "user", content: [
     { type: "tool_result", is_error: true }] } });
   expect(accInfo(acc).prompt).toBe("real prompt");
@@ -887,12 +894,14 @@ test("parseTranscriptTail: extracts doing, mtime-gates, reads only the delta", a
   const info2 = await parseTranscriptTail(f);
   expect(info2.prompt).toBe("hello there");
 
-  // following assistant line → prompt cleared
+  // following assistant line → prompt PERSISTS across the delta (the agent's
+  // action advances `doing`, but the prompt stays until a new prompt replaces it)
   const a3 = JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "working" }] } });
   writeFileSync(f, a1 + "\n" + a2 + "\n" + u1 + "\n" + a3 + "\n");
   utimesSync(f, new Date(4_000_000), new Date(4_000_000));
   const info3 = await parseTranscriptTail(f);
-  expect(info3.prompt).toBe("");
+  expect(info3.prompt).toBe("hello there");
+  expect(info3.doing).toBe("working");
 
   rmSync(dir, { recursive: true, force: true });
 });

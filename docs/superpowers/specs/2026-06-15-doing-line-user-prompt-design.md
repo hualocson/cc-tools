@@ -1,4 +1,4 @@
-# Doing-line: show the user's prompt in the idle→busy gap
+# Doing-line: show the user's prompt while a pane is busy
 
 **Date:** 2026-06-15
 **Status:** Design approved, ready for implementation plan
@@ -21,13 +21,20 @@ window they most want to know "what was this agent just told to do?".
 
 ## Goal
 
-During the gap between a user submitting a prompt and the agent's first action of
-that turn, the doing-line shows the **user's prompt** (prefixed with a distinct
-glyph), then hands back to the live assistant action line once the agent responds.
+While a pane is **busy**, the doing-line shows the **user's prompt** for the turn
+(prefixed with a distinct glyph) — so a scan of panes reads "what each agent was
+told to do" rather than the momentary `Edit/Bash` action. When the pane goes
+**idle**, the line reverts to its last assistant action (`doing`/title) as a
+completion cue.
 
-Non-goals: the prompt does **not** persist for the whole turn (it only fills the
-gap); no change to idle/busy/waiting classification; no change to the elapsed
-timer or layout.
+> **Revision (2026-06-15):** the original design showed the prompt only in the
+> idle→busy *gap* (until the agent's first action), then handed back to the live
+> action. Per user direction this changed to **persist the prompt for the whole
+> busy turn** (option A): the prompt is no longer cleared on the first assistant
+> entry; instead the render layer simply hides it once the pane is idle.
+
+Non-goals: no change to idle/busy/waiting classification; no change to the elapsed
+timer or layout. The prompt is never shown on an idle pane.
 
 ## Key transcript facts (verified against real transcripts)
 
@@ -69,19 +76,18 @@ Approaches considered and rejected:
 
 ### 2. `foldTail` logic
 
-- **assistant entry:** unchanged (recompute `acc.doing`) **plus**
-  `acc.pendingPrompt = ""` — the agent has acted, the gap is over.
+- **assistant entry:** unchanged — recompute `acc.doing`. It does **not** clear
+  `pendingPrompt` (option A: the prompt persists for the whole turn).
 - **user entry:**
   - if `promptSource ∈ {"typed", "queued"}` → `acc.pendingPrompt = cleanPrompt(content)`.
-  - `tool_result` blocks still drive `acc.errors` exactly as today, and must **not**
-    clear `pendingPrompt` (a tool result is the agent's own loop, not a new action —
-    only an assistant entry closes the gap).
+  - `tool_result` blocks still drive `acc.errors` exactly as today, and leave
+    `pendingPrompt` untouched.
   - `system` promptSource (and any other value) leaves `pendingPrompt` untouched.
 
-Ordering note: `foldTail` folds entries in file order, so a typed user entry sets
-`pendingPrompt` and the next assistant entry clears it — the streaming/byte-offset
-cache in `readTranscriptTail` is unaffected (it just folds whatever new lines
-appended).
+So `pendingPrompt` is simply "the most recent typed/queued user prompt", persisting
+until the next such prompt replaces it. The transcript fold no longer models the
+gap; *hiding the prompt once idle is a render-layer decision* (§4). The
+streaming/byte-offset cache in `readTranscriptTail` is unaffected.
 
 ### 3. `cleanPrompt(content)` — new exported pure helper
 
@@ -105,7 +111,9 @@ Input is the user entry's `message.content` (string or content-block array).
   `refresh()` from `parseTranscriptTail` alongside `doing` (~line 753):
   `r.prompt = tpath ? (await parseTranscriptTail(tpath)).prompt : ""`.
 - At the two doing sites (~`:259` and `:283`), the displayed action becomes:
-  `r.prompt ? `${PROMPT_GLYPH} ${r.prompt}` : (r.doing || r.title) || "—"`.
+  `(r.state === "busy" && r.prompt) ? `${PROMPT_GLYPH} ${r.prompt}` : (r.doing || r.title) || "—"`.
+  The `r.state === "busy"` gate is what makes the prompt show for the whole busy
+  turn and disappear once the pane is idle (reverting to the last action).
 - The `(you)` suffix, `fit`, `truncate`, and per-state color all apply unchanged to
   the result. `` width is measured by the existing `Bun.stringWidth` path, so
   the flush-right elapsed alignment stays correct.
@@ -116,18 +124,22 @@ Input is the user entry's `message.content` (string or content-block array).
   (returns `/cmd`), system-reminder-wrapped text (stripped), empty input.
 - `foldTail` sequence:
   - user(`typed`) → `prompt` set, `doing` still the prior assistant action.
-  - then assistant → `prompt` cleared, `doing` updated.
+  - then assistant → `prompt` **persists**, `doing` updated; a new typed prompt replaces it.
   - `tool_result` user entry → `prompt` unchanged, `errors` updated.
   - `system` promptSource → ignored.
   - `queued` promptSource → treated like `typed`.
+- `foldTail`: a typed prompt followed by a later assistant entry → `prompt` **persists**.
+- `formatRow`: a `busy` row shows the glyph+prompt over `doing`; an `idle` row hides
+  the prompt and reverts to `doing`/title; a `busy` row with empty `prompt` falls back.
 
 ## Edge cases
 
-- **Stale gap removed:** the previous turn's assistant action no longer shows during
-  idle→busy — the fresh prompt does.
+- **Whole-turn task context:** while busy, the doing-line shows the prompt the agent
+  is working on, not the momentary action — the operator always sees the task.
+- **Idle reverts:** once the pane is idle, the prompt is hidden and the last assistant
+  action shows as a completion cue (the prompt is never shown on an idle pane).
 - **Already-busy on launch / no transcript:** `prompt` is `""`, falls back to
-  `doing`/title — current behavior preserved.
+  `doing`/title.
 - **Glyph width:** measured by `Bun.stringWidth`, so elapsed alignment is unaffected.
-- **Queued mid-turn:** a `queued` prompt sets `pendingPrompt`; if the agent is still
-  acting, the next assistant entry clears it. When the current turn ends and the
-  queued message starts a new turn, its `pendingPrompt` fills the new gap.
+- **New turn:** a fresh `typed`/`queued` prompt overwrites `pendingPrompt` before the
+  pane re-enters busy, so the prompt shown always matches the current turn.

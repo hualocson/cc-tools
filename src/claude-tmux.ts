@@ -376,7 +376,7 @@ export interface TailInfo {
 /** Mutable fold state for streaming a transcript; accInfo projects it. */
 export interface TailAcc {
   doing: string; // doing candidate from the most recent assistant message
-  pendingPrompt: string; // user prompt awaiting the next assistant action
+  pendingPrompt: string; // most recent typed/queued user prompt; persists until the next one
   mode: string | null;
   turns: number;
   errors: number;
@@ -452,9 +452,11 @@ export function cleanPrompt(content: unknown): string {
  * user / mode entries; ignores meta (last-prompt, ai-title) and unknown types.
  * `doing` is recomputed from each assistant message: its last content block —
  * a tool_use → "<Name>  <arg>", else a text block → first non-empty line.
- * `pendingPrompt` is set by user entries with promptSource "typed" or "queued"
- * (human-originated) and cleared by each assistant entry. Source "system"
- * (task-notifications etc.) and tool_result entries leave it unchanged.
+ * `pendingPrompt` holds the most recent typed/queued (human-originated) user
+ * prompt; it persists until the next such prompt replaces it (the render layer
+ * surfaces it only while the pane is busy, reverting to `doing` once idle).
+ * Source "system" (task-notifications etc.) and tool_result entries leave it
+ * unchanged.
  */
 export function foldTail(acc: TailAcc, e: any): void {
   if (!e || typeof e !== "object") return;
@@ -477,7 +479,6 @@ export function foldTail(acc: TailAcc, e: any): void {
         if (firstLine) acc.doing = firstLine;
       }
     }
-    acc.pendingPrompt = ""; // agent acted → the idle→busy gap is over
     return;
   }
   if (e.type === "user" && Array.isArray(content)) {

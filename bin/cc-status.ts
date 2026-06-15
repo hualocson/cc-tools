@@ -245,9 +245,10 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   const spin = r.state === "busy" && spinner ? spinner + " " : "";
   const spinW = [...spin].length;
 
-  // During the idle→busy gap the transcript carries the just-sent user prompt;
-  // show it (glyphed) over the stale prior action until the agent's first move.
-  const action = r.prompt ? `${PROMPT_GLYPH} ${r.prompt}` : "";
+  // While a pane is busy, show the prompt it's working on (glyphed) over the
+  // live action line, so a scan of panes reads "what each agent was told to do".
+  // An idle pane reverts to its last action (doing/title) as a completion cue.
+  const action = r.state === "busy" && r.prompt ? `${PROMPT_GLYPH} ${r.prompt}` : "";
 
   // A grouped child renders as ONE line: STATE column + a 1-tab (2-space) nest +
   // window tag + the doing-line (transcript action, falling back to title), with its

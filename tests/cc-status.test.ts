@@ -557,22 +557,29 @@ test("formatRow: a fresh idle row with git greens the STATE column, not git", ()
   expect(l1).toContain("✎1"); // git rendered (dimmed), not greened
 });
 
-test("formatRow: a pending prompt shows the glyph+prompt, overriding doing", () => {
-  const [, l2] = formatRow(row({ doing: "Edit  /x/a.ts", prompt: "refactor the idle clock" }), false, 80);
+test("formatRow: a busy pane shows the glyph+prompt, overriding the live action", () => {
+  const [, l2] = formatRow(row({ state: "busy", doing: "Edit  /x/a.ts", prompt: "refactor the idle clock" }), false, 80);
   const plain = l2.replace(/\x1b\[[0-9;]*m/g, "");
   expect(plain).toContain(" refactor the idle clock"); // U+EDC5 glyph + prompt
   expect(plain).not.toContain("Edit  /x/a.ts"); // the prompt overrides the stale action
 });
 
-test("formatRow: no prompt → falls back to doing/title (unchanged)", () => {
-  const [, l2] = formatRow(row({ doing: "Edit  /x/a.ts", prompt: "" }), false, 80);
+test("formatRow: an idle pane hides the prompt and reverts to doing/title", () => {
+  const [, l2] = formatRow(row({ state: "idle", doing: "Edit  /x/a.ts", prompt: "refactor the idle clock" }), false, 80);
+  const plain = l2.replace(/\x1b\[[0-9;]*m/g, "");
+  expect(plain).toContain("Edit  /x/a.ts"); // idle → last action as a completion cue
+  expect(plain).not.toContain("refactor the idle clock"); // prompt hidden once idle
+});
+
+test("formatRow: busy with no prompt → falls back to doing/title", () => {
+  const [, l2] = formatRow(row({ state: "busy", doing: "Edit  /x/a.ts", prompt: "" }), false, 80);
   const plain = l2.replace(/\x1b\[[0-9;]*m/g, "");
   expect(plain).toContain("Edit  /x/a.ts");
   expect(plain).not.toContain(""); // the U+EDC5 prompt glyph must be absent
 });
 
-test("formatRow grouped: a pending prompt shows the glyph+prompt over doing", () => {
-  const [l1] = formatRow(row({ doing: "Edit  /x/a.ts", prompt: "refactor the idle clock" }), false, 80, true);
+test("formatRow grouped: a busy pane shows the glyph+prompt over the action", () => {
+  const [l1] = formatRow(row({ state: "busy", doing: "Edit  /x/a.ts", prompt: "refactor the idle clock" }), false, 80, true);
   const plain = l1.replace(/\x1b\[[0-9;]*m/g, "");
   expect(plain).toContain(" refactor the idle clock"); // U+EDC5 glyph + prompt
   expect(plain).not.toContain("Edit  /x/a.ts"); // prompt overrides the stale action
