@@ -481,12 +481,17 @@ export function foldTail(acc: TailAcc, e: any): void {
     }
     return;
   }
-  if (e.type === "user" && Array.isArray(content)) {
+  if (e.type === "user") {
+    // A typed/queued prompt's content is usually a plain string (real transcript
+    // shape), occasionally a content-block array — cleanPrompt handles both.
     if (e.promptSource === "typed" || e.promptSource === "queued") {
       acc.pendingPrompt = cleanPrompt(content);
     }
-    for (const c of content) {
-      if (c?.type === "tool_result") acc.errors = c.is_error === true ? acc.errors + 1 : 0;
+    // tool_result error counting only applies to the array (agent-loop) shape.
+    if (Array.isArray(content)) {
+      for (const c of content) {
+        if (c?.type === "tool_result") acc.errors = c.is_error === true ? acc.errors + 1 : 0;
+      }
     }
   }
 }

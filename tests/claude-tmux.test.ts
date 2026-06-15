@@ -835,6 +835,14 @@ test("foldTail: typed user prompt sets prompt and persists across later assistan
   expect(accInfo(acc).prompt).toBe("next task");
 });
 
+test("foldTail: a typed prompt with STRING content (the real transcript shape) sets prompt", () => {
+  // Real Claude transcripts store a typed user message's content as a plain
+  // string, not a content-block array. The fold must handle that shape.
+  const acc = emptyTailAcc();
+  foldTail(acc, { type: "user", promptSource: "typed", message: { role: "user", content: "how to smoke test it" } });
+  expect(accInfo(acc).prompt).toBe("how to smoke test it");
+});
+
 test("foldTail: queued promptSource is treated like typed", () => {
   const acc = emptyTailAcc();
   foldTail(acc, { type: "user", promptSource: "queued", message: { role: "user", content: [
