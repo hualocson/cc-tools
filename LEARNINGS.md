@@ -47,6 +47,14 @@ line one cell too wide and the terminal wraps the trailing char to a new row.
 `Bun.stringWidth` returns true cell width and correctly keeps Nerd Font PUA glyphs /
 box-drawing at 1 cell. See `355f3c8`.
 
+**Nerd Font / PUA glyphs are usually supplementary-plane surrogate pairs, so
+`String.indexOf`/`.slice`/`.length` mis-count terminal columns — count code points
+instead (`[...str]`).** Column-alignment tests in cc-status broke when `●`/`◆` were
+swapped for `U+F0AC4`/`U+F0A4F`: a one-cell glyph is two UTF-16 units. Fix was a
+`col(s, needle)` helper (`[...s.slice(0, s.indexOf(needle))].length`) and `[...str]`
+indexing. Production code was already correct because it pads via `fit`/`[...]`. See
+commit `94728a5`.
+
 ## Bun
 
 **A file created via an editor Write has no execute bit**, so a symlinked CLI
@@ -69,3 +77,9 @@ tail parser must scan backward past unknown/meta entry types to find the last
 `assistant`/`user` message. Hooks also receive `transcript_path` on stdin, which is the
 clean way to map a tmux pane to its exact transcript (no cwd-based guessing). See
 `d173377`, `6588415`.
+
+**Slash commands and skills appear as `type:"user"` entries with string content holding
+`<command-name>/foo</command-name>` and NO `promptSource` — they share the `undefined`
+bucket with tool_results.** To surface only human prompts on a doing-line, gate on
+`promptSource === "typed"|"queued"` OR (string content includes `<command-name>`);
+tool_results are content arrays, so the string check excludes them. See commit `166f4da`.
