@@ -6,12 +6,12 @@ import {
   buildDisplay,
   buildRows,
   formatHeader,
+  headerLine,
   formatRow,
   renderFrame,
   scrollIndicator,
   trackIdle,
   truncateMiddle,
-  stripBranchPrefix,
   formatBranch,
   fitSessionLabel,
   viewport,
@@ -50,10 +50,13 @@ test("formatRow: a quiet idle row's line 1 carries no color codes", () => {
 });
 
 test("formatRow: line 2 is dim and holds the title and version", () => {
-  const [, l2] = formatRow(row({ title: "review", ver: "2.1.170" }), false, 80);
+  const [l1, l2] = formatRow(row({ title: "review", ver: "2.1.170", label: "bp#704" }), false, 80);
   expect(l2).toContain("\x1b[2m"); // dim
   expect(l2).toContain("review");
   expect(l2).toContain("2.1.170");
+  const p1 = l1.replace(/\x1b\[[0-9;]*m/g, "");
+  const p2 = l2.replace(/\x1b\[[0-9;]*m/g, "");
+  expect(p2.indexOf("review")).toBe(p1.indexOf("bp#704")); // title aligns under the SESSION name
 });
 
 test("formatRow: a busy row shows the elapsed timer on line 1", () => {
@@ -173,7 +176,7 @@ test("buildRows: duplicate sessions get a ⟨w⟩ label and sort by window", () 
 
 test("formatHeader: bold session summary with pane count and state tally", () => {
   const h = formatHeader({ session: "bp#710", count: 2, busy: 1, waiting: 0 }, 80);
-  expect(h.startsWith("\x1b[1m    ")).toBe(true); // bold + 4-space indent: name aligns with flat rows
+  expect(h.startsWith("\x1b[1m" + " ".repeat(12))).toBe(true); // bold + indent to the SESSION column
   expect(h).toContain("bp#710");
   expect(h).toContain("2 panes · 1 busy");
   expect(h.endsWith("\x1b[0m")).toBe(true);
@@ -188,8 +191,8 @@ test("formatHeader: carries the shared worktree git status", () => {
 test("formatRow grouped: child shows window index under the gutter, no session name", () => {
   const [l1] = formatRow(row({ windowIndex: "2", state: "busy", timer: "53s" }), false, 80, true);
   const plain = l1.replace(/\x1b\[[0-9;]*m/g, "");
-  expect(plain.startsWith("● ")).toBe(true); // status gutter glyph at the left edge
-  expect(plain).toContain("    w2"); // group-indented window id
+  expect(plain.startsWith("● busy")).toBe(true); // STATE column at the left edge
+  expect(plain.indexOf("w2")).toBe(14); // window id nested 1 tab (2 spaces) past the SESSION column
   expect(l1).toContain("53s");
   expect(l1).not.toContain("bp#710"); // the session name lives in the header
 });
@@ -197,8 +200,36 @@ test("formatRow grouped: child shows window index under the gutter, no session n
 test("formatRow grouped + selected: bold-cyan with the marker on the child", () => {
   const [l1] = formatRow(row({ windowIndex: "1" }), true, 80, true);
   expect(l1).toContain("\x1b[1;36m");
-  expect(l1).toContain("▸ w1");
+  const plain = l1.replace(/\x1b\[[0-9;]*m/g, "");
+  expect(plain).toContain("▸"); // selection marker in the gutter
+  expect(plain.indexOf("w1")).toBe(14); // nested 1 tab past the SESSION column
   expect(l1.endsWith("\x1b[0m")).toBe(true);
+});
+
+test("formatRow: the STATE column shows the '<symbol> <label>' text", () => {
+  const busy = formatRow(row({ state: "busy" }), false, 80)[0].replace(/\x1b\[[0-9;]*m/g, "");
+  expect(busy.startsWith("● busy")).toBe(true);
+  const idle = formatRow(row({ state: "idle" }), false, 80)[0].replace(/\x1b\[[0-9;]*m/g, "");
+  expect(idle.startsWith("○ idle")).toBe(true);
+  const waiting = formatRow(row({ state: "waiting" }), false, 80)[0].replace(/\x1b\[[0-9;]*m/g, "");
+  expect(waiting.startsWith("◆ waiting")).toBe(true);
+});
+
+test("formatRow: the STATE label is fixed-width, so the SESSION label aligns", () => {
+  const busy = formatRow(row({ state: "busy", label: "x" }), false, 80)[0].replace(/\x1b\[[0-9;]*m/g, "");
+  const idle = formatRow(row({ state: "idle", label: "x" }), false, 80)[0].replace(/\x1b\[[0-9;]*m/g, "");
+  expect(busy.indexOf("x")).toBe(idle.indexOf("x")); // label starts at the same column regardless of state
+});
+
+test("column alignment: flat row, group header, and 'SESSION' label share one column", () => {
+  const flat = formatRow(row({ state: "idle", label: "bp#704" }), false, 80)[0].replace(/\x1b\[[0-9;]*m/g, "");
+  const header = formatHeader({ session: "bp#710", count: 2, busy: 0, waiting: 0 }, 80).replace(/\x1b\[[0-9;]*m/g, "");
+  const cols = headerLine(80).replace(/\x1b\[[0-9;]*m/g, "");
+  const nameCol = 12; // STATE_W (10) + 2-cell marker
+  expect(flat.indexOf("bp#704")).toBe(nameCol);
+  expect(header.indexOf("bp#710")).toBe(nameCol);
+  expect(cols.indexOf("SESSION")).toBe(nameCol);
+  expect(cols.startsWith("STATE")).toBe(true); // STATE label heads column 1
 });
 
 test("buildDisplay: singletons produce no headers", () => {
@@ -265,17 +296,6 @@ test("truncateMiddle: odd leftover budget biases the extra cell to the tail", ()
   expect(out).toBe("abc…ghij");
 });
 
-test("stripBranchPrefix: drops a leading dev-<type>- prefix", () => {
-  expect(stripBranchPrefix("dev-chore-enhance-spec-721")).toBe("enhance-spec-721");
-  expect(stripBranchPrefix("dev-feat-x")).toBe("x");
-});
-
-test("stripBranchPrefix: leaves non-matching branches untouched", () => {
-  expect(stripBranchPrefix("enhance-spec-721")).toBe("enhance-spec-721"); // no dev- head
-  expect(stripBranchPrefix("dev-chore")).toBe("dev-chore"); // nothing after the type
-  expect(stripBranchPrefix("dev-chore-")).toBe("dev-chore-"); // empty rest
-});
-
 test("formatBranch: null/empty yields no token", () => {
   expect(formatBranch(null)).toBe("");
   expect(formatBranch(undefined)).toBe("");
@@ -285,15 +305,15 @@ test("formatBranch: prefixes a plain branch with the ⎇ glyph", () => {
   expect(formatBranch("main")).toBe("⎇ main");
 });
 
-test("formatBranch: strips the dev-<type>- prefix", () => {
-  expect(formatBranch("dev-chore-enhance-spec-721")).toBe("⎇ enhance-spec-721");
+test("formatBranch: shows the branch verbatim, prefix not stripped", () => {
+  expect(formatBranch("dev-chore-enhance-spec-721")).toBe("⎇ dev-chore-enhance-spec-721");
 });
 
-test("formatBranch: middle-truncates a branch past BRANCH_MAX_W (20)", () => {
-  const out = formatBranch("feature-some-really-long-branch-name");
+test("formatBranch: middle-truncates a branch past BRANCH_MAX_W (32)", () => {
+  const out = formatBranch("feature-some-really-long-branch-name-that-overflows");
   expect(out.startsWith("⎇ ")).toBe(true);
   const name = out.slice(2);          // drop "⎇ "
-  expect([...name].length).toBe(20);  // capped
+  expect([...name].length).toBe(32);  // capped
   expect(name).toContain("…");
 });
 
@@ -337,9 +357,8 @@ test("formatRow: flat row shows the key in the label and the branch in metrics",
     80,
   );
   const plain = l1.replace(/\x1b\[[0-9;]*m/g, "");
-  expect(plain).toContain("bp#712");             // key in the identity column
-  expect(plain).toContain("⎇ enhance-spec-721"); // branch in the metrics cluster
-  expect(plain).not.toContain("dev-chore");
+  expect(plain).toContain("bp#712");                        // key in the identity column
+  expect(plain).toContain("⎇ dev-chore-enhance-spec-721");  // branch verbatim in the metrics cluster
   expect(plain.indexOf("bp#712")).toBeLessThan(plain.indexOf("⎇")); // label precedes metrics
 });
 
@@ -350,10 +369,9 @@ test("formatHeader: header shows the key and the shared branch in the metrics", 
     80,
   );
   expect(line).toContain("bp#712");
-  expect(line).toContain("⎇ enhance-spec-721");
+  expect(line).toContain("⎇ dev-chore-enhance-spec-721"); // branch verbatim
   expect(line).toContain("✎3 ↑2");            // git state still present
   expect(line).toContain("2 panes · 1 busy"); // tally still appended
-  expect(line).not.toContain("dev-chore");
 });
 
 test("trackIdle: a witnessed busy→idle transition is recorded as witnessed", () => {
@@ -517,9 +535,11 @@ test("formatRow: a clean git state shows no git glyphs", () => {
   expect(l1).not.toContain("↑");
 });
 
-test("formatRow: a fresh idle row with git greens only the gutter glyph, not git", () => {
+test("formatRow: a fresh idle row with git greens the STATE column, not git", () => {
   const r = row({ state: "idle", fresh: true, timer: null, git: { dirty: 1, ahead: 0, behind: 0 } });
   const [l1] = formatRow(r, false, 80);
-  expect(l1).toContain("\x1b[32m\u{F04B2}"); // green wraps the gutter glyph only
+  expect(l1).toContain("\x1b[32m\u{F04B2}"); // green opens on the STATE column's fresh glyph
+  const greened = l1.slice(l1.indexOf("\x1b[32m"), l1.indexOf("\x1b[0m"));
+  expect(greened).toContain("idle"); // the whole "<glyph> idle" label is greened, not just the glyph
   expect(l1).toContain("✎1"); // git rendered (dimmed), not greened
 });
