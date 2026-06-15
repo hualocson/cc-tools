@@ -19,12 +19,18 @@ const HOOK_SPECS: Array<{ event: string; matcher: string; arg: string }> = [
   { event: "SessionStart", matcher: "", arg: "idle" },
 ];
 
+// Matches a command that invokes the cc-hook tool: the basename `cc-hook`
+// (bare or path-prefixed) followed by whitespace + its state arg. Tighter than a
+// bare substring so an unrelated command merely containing "cc-hook" (e.g.
+// `my-cc-hook-linter`) doesn't make us think the event is already wired.
+const CC_HOOK_CMD_RE = /(^|\/)cc-hook\s/;
+
 /**
  * Merge the cc-hook entries into a parsed settings.json object. Idempotent:
- * an event that already has a cc-hook command (matched by the command containing
- * "cc-hook") is left untouched; existing unrelated hooks are preserved. Returns
- * the mutated settings plus the list of events a new entry was added to. Pure
- * apart from mutating (and returning) the passed object.
+ * an event that already has a cc-hook command (matched by CC_HOOK_CMD_RE) is left
+ * untouched; existing unrelated hooks are preserved. Returns the mutated settings
+ * plus the list of events a new entry was added to. Pure apart from mutating (and
+ * returning) the passed object.
  */
 export function mergeHooks(
   settings: any,
@@ -36,7 +42,7 @@ export function mergeHooks(
   for (const { event, matcher, arg } of HOOK_SPECS) {
     const list: any[] = (s.hooks[event] = s.hooks[event] ?? []);
     const already = list.some((e) =>
-      (e?.hooks ?? []).some((h: any) => typeof h?.command === "string" && h.command.includes("cc-hook")),
+      (e?.hooks ?? []).some((h: any) => typeof h?.command === "string" && CC_HOOK_CMD_RE.test(h.command)),
     );
     if (already) continue;
     list.push({ matcher, hooks: [{ type: "command", command: `${ccHookPath} ${arg}` }] });
@@ -70,19 +76,34 @@ if (import.meta.main) {
   // ── merge cc-hook lifecycle hooks into ~/.claude/settings.json (idempotent) ──
   const settingsPath = join(homedir(), ".claude", "settings.json");
   let settings: any = {};
+  let raw: string | null = null;
   try {
-    settings = JSON.parse(readFileSync(settingsPath, "utf8"));
+    raw = readFileSync(settingsPath, "utf8");
   } catch {
-    // absent or unparseable → start from an empty object (we never clobber valid JSON below)
+    raw = null; // absent (first install) → start from an empty object
   }
-  const ccHookPath = join(dest, "cc-hook");
-  const { settings: merged, added } = mergeHooks(settings, ccHookPath);
-  if (added.length > 0) {
-    mkdirSync(join(homedir(), ".claude"), { recursive: true });
-    writeFileSync(settingsPath, JSON.stringify(merged, null, 2) + "\n");
-    console.log(`\nadded cc-hook to ${settingsPath} for: ${added.join(", ")}`);
-    console.log("(hooks load dynamically — running Claude sessions report on their next event)");
-  } else {
-    console.log(`\ncc-hook already wired into ${settingsPath} (no change)`);
+  let canMerge = true;
+  if (raw !== null) {
+    try {
+      settings = JSON.parse(raw);
+    } catch {
+      // A present-but-unparseable file may still hold settings the user wants —
+      // never overwrite it. Skip the merge and tell them how to finish by hand.
+      canMerge = false;
+      console.error(`\ncc-hook: ${settingsPath} is not valid JSON — leaving it untouched.`);
+      console.error("Fix the file and re-run `bun run setup`, or add the cc-hook hooks manually.");
+    }
+  }
+  if (canMerge) {
+    const ccHookPath = join(dest, "cc-hook");
+    const { settings: merged, added } = mergeHooks(settings, ccHookPath);
+    if (added.length > 0) {
+      mkdirSync(join(homedir(), ".claude"), { recursive: true });
+      writeFileSync(settingsPath, JSON.stringify(merged, null, 2) + "\n");
+      console.log(`\nadded cc-hook to ${settingsPath} for: ${added.join(", ")}`);
+      console.log("(hooks load dynamically — running Claude sessions report on their next event)");
+    } else {
+      console.log(`\ncc-hook already wired into ${settingsPath} (no change)`);
+    }
   }
 }

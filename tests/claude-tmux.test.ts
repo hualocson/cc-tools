@@ -714,3 +714,15 @@ test("mergeHooks preserves an unrelated existing hook", () => {
   expect(settings.hooks.Stop.some((e: any) => e.hooks[0].command === "my-own-script")).toBe(true);
   expect(added).toContain("Stop");
 });
+
+test("mergeHooks does not treat a lookalike command as already-wired", () => {
+  // A command merely containing the substring "cc-hook" (not the cc-hook tool)
+  // must NOT block wiring — the real cc-hook entry should still be added.
+  const existing = {
+    hooks: { Stop: [{ matcher: "", hooks: [{ type: "command", command: "my-cc-hook-linter run" }] }] },
+  };
+  const { settings, added } = mergeHooks(existing, "/home/u/bin/cc-hook");
+  expect(added).toContain("Stop");
+  expect(settings.hooks.Stop.length).toBe(2); // lookalike + the real cc-hook entry
+  expect(settings.hooks.Stop.some((e: any) => e.hooks[0].command === "/home/u/bin/cc-hook idle")).toBe(true);
+});
