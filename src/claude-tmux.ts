@@ -452,6 +452,9 @@ export function cleanPrompt(content: unknown): string {
  * user / mode entries; ignores meta (last-prompt, ai-title) and unknown types.
  * `doing` is recomputed from each assistant message: its last content block —
  * a tool_use → "<Name>  <arg>", else a text block → first non-empty line.
+ * `pendingPrompt` is set by user entries with promptSource "typed" or "queued"
+ * (human-originated) and cleared by each assistant entry. Source "system"
+ * (task-notifications etc.) and tool_result entries leave it unchanged.
  */
 export function foldTail(acc: TailAcc, e: any): void {
   if (!e || typeof e !== "object") return;
@@ -474,9 +477,13 @@ export function foldTail(acc: TailAcc, e: any): void {
         if (firstLine) acc.doing = firstLine;
       }
     }
+    acc.pendingPrompt = ""; // agent acted → the idle→busy gap is over
     return;
   }
   if (e.type === "user" && Array.isArray(content)) {
+    if (e.promptSource === "typed" || e.promptSource === "queued") {
+      acc.pendingPrompt = cleanPrompt(content);
+    }
     for (const c of content) {
       if (c?.type === "tool_result") acc.errors = c.is_error === true ? acc.errors + 1 : 0;
     }
