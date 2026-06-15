@@ -209,7 +209,7 @@ function styleRow1(line: string, stateClr: string, stateW: number, metricsW: num
  * (transcript-derived action; falls back to pane title when empty) + " (you)". VER is no
  * longer shown on line 2. A GROUPED child is ONE line (the empty second slot is dropped
  * by the caller): STATE column + a 1-tab nest + "w<n>" tag + doing-line (falls back to
- * title), own elapsed flush-right and dimmed — git/branch/version live on the session
+ * title), own elapsed flush-right and dimmed — git/branch live on the session
  * header, not repeated per pane. Selection wins (bold-cyan); else the STATE column
  * carries the state color (blue busy, bold-yellow waiting, green fresh-idle) and metrics
  * stay dim. Pure.
@@ -218,8 +218,8 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   const you = r.isSelf ? " (you)" : "";
 
   // A grouped child renders as ONE line: STATE column + a 1-tab (2-space) nest +
-  // window tag + what it's doing (its title — the scannable text), with its own
-  // elapsed flush-right and dimmed. The nest indents the child one tab past the
+  // window tag + the doing-line (transcript action, falling back to title), with its
+  // own elapsed flush-right and dimmed. The nest indents the child one tab past the
   // SESSION column so it reads as grouped under its header. Git/branch live on the
   // header, omitted here.
   if (grouped) {
@@ -709,8 +709,9 @@ async function refresh(): Promise<void> {
       if (!tpath) {
         const cwd = paneCwd.get(r.paneId) ?? "";
         if ((cwdCount.get(cwd) ?? 0) === 1) {
-          const newest = await newestJsonl(transcriptDir(cwd));
-          tpath = newest ? join(transcriptDir(cwd), newest.name) : undefined;
+          const dir = transcriptDir(cwd);
+          const newest = await newestJsonl(dir);
+          tpath = newest ? join(dir, newest.name) : undefined;
         }
       }
       r.doing = tpath ? (await parseTranscriptTail(tpath)).doing : "";
