@@ -2,7 +2,7 @@
 // Creates throwaway tmux sessions (named cctest-*) and tears them down after.
 
 import { afterAll, expect, test } from "bun:test";
-import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isWaitingPrompt, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, setPaneTranscript, transcriptPathFromEvent, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, emptyTailAcc, foldTail, accDoing, parseTailLine, type GitState, type Pane } from "../src/claude-tmux.ts";
+import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isWaitingPrompt, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, setPaneTranscript, transcriptPathFromEvent, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, emptyTailAcc, foldTail, accDoing, parseTailLine, parseTranscriptTail, type GitState, type Pane } from "../src/claude-tmux.ts";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
@@ -776,4 +776,48 @@ test("parseTailLine tolerates blank and garbage", () => {
   expect(parseTailLine("   ")).toBe(null);
   expect(parseTailLine("{bad json")).toBe(null);
   expect(parseTailLine('{"type":"mode","mode":"normal"}')).toEqual({ type: "mode", mode: "normal" });
+});
+
+test("parseTranscriptTail: extracts doing, mtime-gates, reads only the delta", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cctail-"));
+  const f = join(dir, "s.jsonl");
+  const a1 = JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", name: "Read", input: { file_path: "/x/a.ts" } }] } });
+  writeFileSync(f, a1 + "\n");
+  utimesSync(f, new Date(1_000_000), new Date(1_000_000));
+  expect((await parseTranscriptTail(f)).doing).toBe("Read  /x/a.ts");
+  expect((await parseTranscriptTail(f)).turns).toBe(1);
+
+  // unchanged mtime → cached (turns must not double-count the same line)
+  expect((await parseTranscriptTail(f)).turns).toBe(1);
+
+  // append + bump mtime → only the new line folded
+  const a2 = JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "✓ done" }] } });
+  writeFileSync(f, a1 + "\n" + a2 + "\n");
+  utimesSync(f, new Date(2_000_000), new Date(2_000_000));
+  const info = await parseTranscriptTail(f);
+  expect(info.doing).toBe("✓ done");
+  expect(info.turns).toBe(2);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("parseTranscriptTail: missing file → empty TailInfo", async () => {
+  const info = await parseTranscriptTail(join(tmpdir(), "nope-" + process.pid, "x.jsonl"));
+  expect(info).toEqual({ doing: "", mode: null, turns: 0, errors: 0 });
+});
+
+test("parseTranscriptTail: shrunk file resets and re-parses from top", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cctail2-"));
+  const f = join(dir, "s.jsonl");
+  const big = JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", name: "Bash", input: { command: "old" } }] } });
+  writeFileSync(f, big + "\n" + big + "\n");
+  utimesSync(f, new Date(1_000_000), new Date(1_000_000));
+  expect((await parseTranscriptTail(f)).turns).toBe(2);
+  // new session reused the path: smaller file, older content
+  const fresh = JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "fresh" }] } });
+  writeFileSync(f, fresh + "\n");
+  utimesSync(f, new Date(2_000_000), new Date(2_000_000));
+  const info = await parseTranscriptTail(f);
+  expect(info.turns).toBe(1);
+  expect(info.doing).toBe("fresh");
+  rmSync(dir, { recursive: true, force: true });
 });

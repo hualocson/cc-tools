@@ -441,6 +441,47 @@ export function accInfo(acc: TailAcc): TailInfo {
   return { doing: acc.doing, mode: acc.mode, turns: acc.turns, errors: acc.errors };
 }
 
+const tailCache = new Map<string, { mtime: number; size: number; offset: number; acc: TailAcc }>();
+
+/**
+ * Extract a TailInfo from a transcript .jsonl, cached and incremental. Re-reads
+ * only when mtime advances, and only the bytes appended since the last read
+ * (byte-offset cache) — never the whole ~750 KB file after warm-up. A shrunk
+ * file (path reused by a new session) resets the offset and re-parses. Missing /
+ * unreadable file → empty TailInfo. The only disk reads this primitive does.
+ */
+export async function parseTranscriptTail(path: string): Promise<TailInfo> {
+  let st: { mtimeMs: number; size: number };
+  try {
+    const s = await stat(path);
+    st = { mtimeMs: s.mtimeMs, size: s.size };
+  } catch {
+    return { doing: "", mode: null, turns: 0, errors: 0 };
+  }
+  let entry = tailCache.get(path);
+  if (entry && entry.mtime === st.mtimeMs && entry.size === st.size) {
+    return accInfo(entry.acc);
+  }
+  // New file, or it shrank (reused path) → start clean.
+  if (!entry || st.size < entry.offset) {
+    entry = { mtime: 0, size: 0, offset: 0, acc: emptyTailAcc() };
+    tailCache.set(path, entry);
+  }
+  // Read only [offset, EOF); advance offset to the last complete line.
+  const blob = Bun.file(path).slice(entry.offset, st.size);
+  const text = await blob.text();
+  const lastNl = text.lastIndexOf("\n");
+  const consumed = lastNl < 0 ? "" : text.slice(0, lastNl + 1); // whole lines only
+  for (const line of consumed.split("\n")) {
+    const e = parseTailLine(line);
+    if (e) foldTail(entry.acc, e);
+  }
+  entry.offset += Buffer.byteLength(consumed, "utf8");
+  entry.mtime = st.mtimeMs;
+  entry.size = st.size;
+  return accInfo(entry.acc);
+}
+
 /**
  * Human elapsed time from milliseconds: "14s", "6m 41s", "12m", "2h 3m". Seconds
  * are dropped once the duration reaches `coarseAfterMs` (at that scale they're
