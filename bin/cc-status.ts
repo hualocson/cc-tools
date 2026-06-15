@@ -463,7 +463,8 @@ export function buildRows(
  * Update the cross-tick idle clock in place. For each idle pane with no recorded
  * start: a witnessed transition (prev was busy/waiting) starts at `now` and is recorded
  * in `idleWitnessed` (only these earn the green "just finished"); an
- * already-idle pane (never seen working) seeds from `mtimeOf(cwd)` ONLY when its
+ * already-idle pane (never seen working) seeds from the pane's hook timestamp, else
+ * `mtimeOf(cwd)` on a unique cwd ONLY when its
  * cwd holds exactly one live Claude (else newest-mtime can't disambiguate, so we
  * wait for a witnessed transition). Leaving idle clears the entry; vanished panes
  * are forgotten. Pure given the injected `mtimeOf` resolver — no disk here.
@@ -476,6 +477,7 @@ export function trackIdle(
   idleWitnessed: Set<string>,
   now: number,
   mtimeOf: (cwd: string) => number | null,
+  hookAtOf: (paneId: string) => number | null,
 ): void {
   const cwdCount = new Map<string, number>();
   for (const cwd of paneCwd.values()) cwdCount.set(cwd, (cwdCount.get(cwd) ?? 0) + 1);
@@ -490,11 +492,18 @@ export function trackIdle(
         if (prev === "busy" || prev === "waiting") {
           idleSince.set(r.paneId, now); // witnessed transition — exact
           idleWitnessed.add(r.paneId); // we saw it finish → earns the green "just finished"
-        } else if ((cwdCount.get(cwd) ?? 0) === 1) {
-          const m = mtimeOf(cwd); // already idle, unique cwd → seed from transcript
-          if (m !== null) idleSince.set(r.paneId, m); // seeded, NOT witnessed
+        } else {
+          // already idle (never seen working this run): prefer the exact hook
+          // timestamp; else fall back to transcript mtime, but only on a unique
+          // cwd (shared-cwd newest-mtime can't disambiguate). Neither is witnessed.
+          const at = hookAtOf(r.paneId);
+          if (at !== null) {
+            idleSince.set(r.paneId, at);
+          } else if ((cwdCount.get(cwd) ?? 0) === 1) {
+            const m = mtimeOf(cwd);
+            if (m !== null) idleSince.set(r.paneId, m);
+          }
         }
-        // shared-cwd already-idle: leave unseeded until a witnessed transition
       }
     } else {
       idleSince.delete(r.paneId);
@@ -679,10 +688,11 @@ async function refresh(): Promise<void> {
   // then format each idle row's elapsed once it passes the threshold.
   const now = Date.now();
   const paneCwd = new Map(panes.map((p) => [p.paneId, p.path]));
+  const hookAt = new Map(panes.map((p) => [p.paneId, p.hookAt ?? null]));
   const cwdCount = new Map<string, number>();
   for (const cwd of paneCwd.values()) cwdCount.set(cwd, (cwdCount.get(cwd) ?? 0) + 1);
-  // Pre-resolve mtimes only for the panes trackIdle might seed from disk:
-  // already-idle (prev not busy/waiting), unseeded, on a unique cwd.
+  // Pre-resolve mtimes only for panes trackIdle might seed from disk:
+  // already-idle (prev not busy/waiting), unseeded, WITHOUT a hook timestamp, on a unique cwd.
   const mtimeCache = new Map<string, number | null>();
   await Promise.all(
     state.rows
@@ -690,6 +700,7 @@ async function refresh(): Promise<void> {
         if (r.state !== "idle" || state.idleSince.has(r.paneId)) return false;
         const prev = state.prevState.get(r.paneId);
         if (prev === "busy" || prev === "waiting") return false;
+        if ((hookAt.get(r.paneId) ?? null) !== null) return false; // hook timestamp wins, no disk read
         return (cwdCount.get(paneCwd.get(r.paneId) ?? "") ?? 0) === 1;
       })
       .map(async (r) => {
@@ -697,8 +708,15 @@ async function refresh(): Promise<void> {
         if (!mtimeCache.has(cwd)) mtimeCache.set(cwd, await newestTranscriptMtime(cwd));
       }),
   );
-  trackIdle(state.rows, paneCwd, state.prevState, state.idleSince, state.idleWitnessed, now, (cwd) =>
-    mtimeCache.get(cwd) ?? null,
+  trackIdle(
+    state.rows,
+    paneCwd,
+    state.prevState,
+    state.idleSince,
+    state.idleWitnessed,
+    now,
+    (cwd) => mtimeCache.get(cwd) ?? null,
+    (paneId) => hookAt.get(paneId) ?? null,
   );
   for (const r of state.rows) {
     if (r.state === "idle") {

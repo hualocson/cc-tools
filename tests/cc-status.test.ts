@@ -361,7 +361,7 @@ test("trackIdle: a witnessed busy→idle transition is recorded as witnessed", (
   const prevState = new Map<string, Row["state"]>([["%1", "busy"]]);
   const idleSince = new Map<string, number>();
   const idleWitnessed = new Set<string>();
-  trackIdle(rows, new Map([["%1", "/work"]]), prevState, idleSince, idleWitnessed, 1000, () => null);
+  trackIdle(rows, new Map([["%1", "/work"]]), prevState, idleSince, idleWitnessed, 1000, () => null, () => null);
   expect(idleSince.get("%1")).toBe(1000); // exact start
   expect(idleWitnessed.has("%1")).toBe(true);
 });
@@ -374,6 +374,7 @@ test("trackIdle: a pane seeded from mtime is NOT marked witnessed", () => {
   // unique cwd "/work", recent mtime 900
   trackIdle(rows, new Map([["%1", "/work"]]), prevState, idleSince, idleWitnessed, 1000, (cwd) =>
     cwd === "/work" ? 900 : null,
+    () => null,
   );
   expect(idleSince.get("%1")).toBe(900); // seeded from transcript
   expect(idleWitnessed.has("%1")).toBe(false); // never witnessed → not green
@@ -383,7 +384,7 @@ test("trackIdle: leaving idle prunes the pane from both maps", () => {
   const rows = [row({ paneId: "%1", state: "busy" })];
   const idleSince = new Map<string, number>([["%1", 900]]);
   const idleWitnessed = new Set<string>(["%1"]);
-  trackIdle(rows, new Map([["%1", "/work"]]), new Map(), idleSince, idleWitnessed, 1000, () => null);
+  trackIdle(rows, new Map([["%1", "/work"]]), new Map(), idleSince, idleWitnessed, 1000, () => null, () => null);
   expect(idleSince.has("%1")).toBe(false);
   expect(idleWitnessed.has("%1")).toBe(false);
 });
@@ -392,7 +393,7 @@ test("trackIdle: a vanished pane is pruned from both maps", () => {
   const rows: Row[] = []; // pane %1 is gone
   const idleSince = new Map<string, number>([["%1", 900]]);
   const idleWitnessed = new Set<string>(["%1"]);
-  trackIdle(rows, new Map(), new Map([["%1", "idle"]]), idleSince, idleWitnessed, 1000, () => null);
+  trackIdle(rows, new Map(), new Map([["%1", "idle"]]), idleSince, idleWitnessed, 1000, () => null, () => null);
   expect(idleSince.has("%1")).toBe(false);
   expect(idleWitnessed.has("%1")).toBe(false);
 });
@@ -403,10 +404,10 @@ test("trackIdle: a previously-seeded pane that goes busy then idle becomes witne
   const idleSince = new Map<string, number>([["%1", 900]]); // seeded earlier
   const idleWitnessed = new Set<string>(); // was never witnessed
   // Tick A: pane goes busy → idleSince cleared, prevState becomes busy
-  trackIdle([row({ paneId: "%1", state: "busy" })], paneCwd, prevState, idleSince, idleWitnessed, 1000, () => null);
+  trackIdle([row({ paneId: "%1", state: "busy" })], paneCwd, prevState, idleSince, idleWitnessed, 1000, () => null, () => null);
   expect(idleSince.has("%1")).toBe(false);
   // Tick B: pane idle again, prev was busy → witnessed
-  trackIdle([row({ paneId: "%1", state: "idle" })], paneCwd, prevState, idleSince, idleWitnessed, 2000, () => null);
+  trackIdle([row({ paneId: "%1", state: "idle" })], paneCwd, prevState, idleSince, idleWitnessed, 2000, () => null, () => null);
   expect(idleSince.get("%1")).toBe(2000);
   expect(idleWitnessed.has("%1")).toBe(true);
 });
