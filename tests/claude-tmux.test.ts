@@ -598,7 +598,26 @@ test("cc-hook writes the state of its $TMUX_PANE", async () => {
   expect(await proc.exited).toBe(0);
 
   const st = (await tmux(["show-options", "-p", "-qv", "-t", paneId, "@claude_state"])).stdout.trim();
+  const at = (await tmux(["show-options", "-p", "-qv", "-t", paneId, "@claude_state_at"])).stdout.trim();
   expect(st).toBe("waiting");
+  expect(Number(at)).toBeGreaterThan(1_700_000_000); // the CLI stamps both options together
+});
+
+test("cc-hook with an invalid state arg is a no-op (exit 0, option unset)", async () => {
+  const name = await newSession("cchookbad", "sh");
+  const paneId = (await tmux(["display-message", "-p", "-t", name, "#{pane_id}"])).stdout.trim();
+
+  const proc = Bun.spawn(["bun", "bin/cc-hook.ts", "bogus"], {
+    env: { ...process.env, TMUX_PANE: paneId },
+    cwd: join(import.meta.dir, ".."),
+    stdin: new TextEncoder().encode("{}"),
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  expect(await proc.exited).toBe(0);
+
+  const st = (await tmux(["show-options", "-p", "-qv", "-t", paneId, "@claude_state"])).stdout.trim();
+  expect(st).toBe(""); // invalid arg → guard returns before stamping anything
 });
 
 test("cc-hook with no TMUX_PANE is a silent no-op (exit 0)", async () => {
