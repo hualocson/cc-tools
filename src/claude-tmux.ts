@@ -407,6 +407,45 @@ export function toolArg(input: unknown): string {
 }
 
 /**
+ * Render a user entry's message.content into a one-line prompt label for the
+ * doing-line. A slash command (`<command-name>/foo</command-name>`) collapses to
+ * just `/foo` — never its expansion. Otherwise known wrapper/noise blocks
+ * (system-reminders, local-command stdout/caveats, command message/args) are
+ * stripped, then the first non-empty line is returned with internal whitespace
+ * collapsed. "" when nothing usable remains. Pure.
+ */
+export function cleanPrompt(content: unknown): string {
+  let text = "";
+  if (typeof content === "string") {
+    text = content;
+  } else if (Array.isArray(content)) {
+    const block = content.find((c) => c?.type === "text" && typeof c.text === "string");
+    text = block ? (block.text as string) : "";
+  }
+  if (!text) return "";
+
+  // The command-name check intentionally precedes stripping: a slash command's
+  // <command-name> collapses to just the command, ignoring its expansion. Fall
+  // through to strip-and-extract if the tag is somehow empty.
+  const cmd = text.match(/<command-name>([^<]*)<\/command-name>/);
+  if (cmd) {
+    const name = cmd[1].trim();
+    if (name) return name;
+  }
+
+  const stripped = text
+    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "")
+    .replace(/<local-command-stdout>[\s\S]*?<\/local-command-stdout>/g, "")
+    .replace(/<local-command-caveat>[\s\S]*?<\/local-command-caveat>/g, "")
+    .replace(/<command-name>[\s\S]*?<\/command-name>/g, "")
+    .replace(/<command-message>[\s\S]*?<\/command-message>/g, "")
+    .replace(/<command-args>[\s\S]*?<\/command-args>/g, "");
+
+  const firstLine = stripped.split("\n").map((s) => s.trim()).find((s) => s) ?? "";
+  return firstLine.replace(/\s+/g, " ");
+}
+
+/**
  * Fold one parsed transcript entry into the accumulator. Recognises assistant /
  * user / mode entries; ignores meta (last-prompt, ai-title) and unknown types.
  * `doing` is recomputed from each assistant message: its last content block —
