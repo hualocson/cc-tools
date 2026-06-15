@@ -675,7 +675,7 @@ export function filterRows(rows: Row[], query: string): Row[] {
 
 // ───────────────────────── interactive loop (untested) ─────────────────────────
 
-type Mode = "list" | "compose" | "confirm";
+type Mode = "list" | "compose" | "confirm" | "filter";
 
 const state = {
   rows: [] as Row[],
@@ -684,6 +684,7 @@ const state = {
   targetPane: "", // pane pinned when compose starts (so a refresh can't retarget it)
   buffer: "", // compose-mode message text
   flash: "", // transient footer message, cleared on the next refresh tick
+  query: "", // filter-mode search text; "" when not filtering
   selfPane: "",
   prevScreens: new Map<string, string>(),
   prevState: new Map<string, Row["state"]>(),
@@ -765,6 +766,10 @@ function footer(): string[] {
       ...state.buffer.split("\n").map((l) => "> " + l),
     ];
   }
+  if (state.mode === "filter") {
+    const n = visibleRows().length;
+    return [`/ ${state.query}  ${n} match${n === 1 ? "" : "es"}`];
+  }
   if (state.mode === "confirm") {
     const t = state.rows.find((r) => r.paneId === state.targetPane);
     const why = t?.state === "waiting" ? "waiting on a prompt" : "busy";
@@ -772,7 +777,7 @@ function footer(): string[] {
   }
   const busy = state.rows.filter((r) => r.state === "busy").length;
   const waiting = state.rows.filter((r) => r.state === "waiting").length;
-  const help = `${state.rows.length} sessions · ${busy} ${GLYPHS.state.busy} busy · ${waiting} ${GLYPHS.state.waiting} waiting · ↑↓ move · ↵ go · m msg · q quit`;
+  const help = `${state.rows.length} sessions · ${busy} ${GLYPHS.state.busy} busy · ${waiting} ${GLYPHS.state.waiting} waiting · / filter · ↑↓ move · ↵ go · m msg · q quit`;
   return [state.flash || help];
 }
 
@@ -781,7 +786,7 @@ function render(): void {
   const termRows = OUT.rows ?? 24;
   const f = footer();
   const bodyHeight = Math.max(1, termRows - 2 - f.length); // column header + blank + footer
-  const display = buildDisplay(state.rows);
+  const display = buildDisplay(visibleRows());
   const cursorIdx = display.findIndex((d) => d.kind === "row" && d.row.paneId === state.cursorPane);
   const { scrollTop, visible } = viewport(display, cursorIdx, bodyHeight, state.scrollTop, SCROLLOFF);
   state.scrollTop = scrollTop;
@@ -899,16 +904,26 @@ async function refresh(): Promise<void> {
   for (const r of state.rows) r.git = state.gitCache.get(paneCwd.get(r.paneId) ?? "") ?? null;
   void sweepGit(now, [...new Set(panes.map((p) => p.path))]);
 
-  if (state.mode === "list" && !state.rows.some((r) => r.paneId === state.cursorPane)) {
-    state.cursorPane = state.rows[0]?.paneId ?? "";
-  }
+  if (state.mode === "list" || state.mode === "filter") reparkCursor();
   render();
 }
 
+/** Rows currently shown: filtered + ranked in filter mode, else all of them. */
+function visibleRows(): Row[] {
+  return state.mode === "filter" ? filterRows(state.rows, state.query) : state.rows;
+}
+
+/** Keep the cursor on a visible row; park it on the top match when it falls out. */
+function reparkCursor(): void {
+  const vis = visibleRows();
+  if (!vis.some((r) => r.paneId === state.cursorPane)) state.cursorPane = vis[0]?.paneId ?? "";
+}
+
 function moveCursor(delta: number): void {
-  const i = state.rows.findIndex((r) => r.paneId === state.cursorPane);
-  const ni = Math.max(0, Math.min(state.rows.length - 1, (i < 0 ? 0 : i) + delta));
-  state.cursorPane = state.rows[ni]?.paneId ?? state.cursorPane;
+  const vis = visibleRows();
+  const i = vis.findIndex((r) => r.paneId === state.cursorPane);
+  const ni = Math.max(0, Math.min(vis.length - 1, (i < 0 ? 0 : i) + delta));
+  state.cursorPane = vis[ni]?.paneId ?? state.cursorPane;
 }
 
 /**
@@ -995,6 +1010,12 @@ function attemptSend(): void {
 function onKey(str: string | undefined, key: { name?: string; ctrl?: boolean; meta?: boolean }): void {
   if (state.mode === "list") {
     if (key.ctrl && key.name === "c") return shutdown(0);
+    if (str === "/" && !key.ctrl && !key.meta) {
+      state.mode = "filter";
+      state.query = "";
+      render();
+      return;
+    }
     switch (key.name) {
       case "q":
         return shutdown(0);
@@ -1042,6 +1063,34 @@ function onKey(str: string | undefined, key: { name?: string; ctrl?: boolean; me
       state.mode = "compose"; // back to the composer, text preserved
       render();
     }
+  } else if (state.mode === "filter") {
+    if (key.ctrl && key.name === "c") return shutdown(0);
+    if (key.name === "escape") {
+      state.mode = "list";
+      state.query = "";
+    } else if (key.name === "return") {
+      // Enter (\r) = jump to the selected match, then drop the transient filter.
+      state.mode = "list";
+      state.query = "";
+      void jump();
+      render();
+      return;
+    } else if ((key.ctrl && key.name === "j") || key.name === "enter" || key.name === "down") {
+      // Ctrl-J arrives as a linefeed (\n) — matched here as ctrl+j OR name "enter",
+      // distinct from Enter's "return" (\r), so it never triggers the jump above.
+      moveCursor(1);
+    } else if ((key.ctrl && key.name === "k") || key.name === "up") {
+      moveCursor(-1);
+    } else if (key.name === "backspace") {
+      state.query = state.query.slice(0, -1);
+      reparkCursor();
+    } else if (str && !key.ctrl && !key.meta) {
+      state.query += str;
+      reparkCursor();
+    } else {
+      return;
+    }
+    render();
   }
 }
 
@@ -1087,7 +1136,7 @@ async function main(): Promise<void> {
   // Animate the busy spinner between refresh ticks: advance + repaint only while
   // something is busy, so an idle monitor stays quiet (no needless repaints).
   spinTimer = setInterval(() => {
-    if (state.mode !== "list") return; // don't repaint over the composer/confirm prompt
+    if (state.mode === "compose" || state.mode === "confirm") return; // don't repaint over a prompt
     if (!state.rows.some((r) => r.state === "busy")) return;
     state.spin++;
     render();
