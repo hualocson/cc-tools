@@ -442,6 +442,7 @@ export function accInfo(acc: TailAcc): TailInfo {
 }
 
 const tailCache = new Map<string, { mtime: number; size: number; offset: number; acc: TailAcc }>();
+const tailInFlight = new Map<string, Promise<TailInfo>>();
 
 /**
  * Extract a TailInfo from a transcript .jsonl, cached and incremental. Re-reads
@@ -449,8 +450,19 @@ const tailCache = new Map<string, { mtime: number; size: number; offset: number;
  * (byte-offset cache) — never the whole ~750 KB file after warm-up. A shrunk
  * file (path reused by a new session) resets the offset and re-parses. Missing /
  * unreadable file → empty TailInfo. The only disk reads this primitive does.
+ *
+ * Concurrent same-path calls share one in-flight read: the second caller gets
+ * the same Promise so the delta is folded into the cache entry exactly once.
  */
-export async function parseTranscriptTail(path: string): Promise<TailInfo> {
+export function parseTranscriptTail(path: string): Promise<TailInfo> {
+  const pending = tailInFlight.get(path);
+  if (pending) return pending;
+  const p = readTranscriptTail(path).finally(() => tailInFlight.delete(path));
+  tailInFlight.set(path, p);
+  return p;
+}
+
+async function readTranscriptTail(path: string): Promise<TailInfo> {
   let st: { mtimeMs: number; size: number };
   try {
     const s = await stat(path);

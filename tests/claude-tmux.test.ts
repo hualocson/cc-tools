@@ -821,3 +821,49 @@ test("parseTranscriptTail: shrunk file resets and re-parses from top", async () 
   expect(info.doing).toBe("fresh");
   rmSync(dir, { recursive: true, force: true });
 });
+
+test("parseTranscriptTail: concurrent same-path calls fold the delta once", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cctail3-"));
+  const f = join(dir, "s.jsonl");
+  const a = JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", name: "Bash", input: { command: "x" } }] } });
+  writeFileSync(f, a + "\n" + a + "\n");
+  utimesSync(f, new Date(1_000_000), new Date(1_000_000));
+  const [r1, r2] = await Promise.all([parseTranscriptTail(f), parseTranscriptTail(f)]);
+  expect(r1.turns).toBe(2);
+  expect(r2.turns).toBe(2); // not 4 — the delta is folded once, shared across concurrent calls
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("parseTranscriptTail: a half-written final line is held back, then folded once when completed", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cctail4-"));
+  const f = join(dir, "s.jsonl");
+  const a1 = JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", name: "Read", input: { file_path: "/a" } }] } });
+  const a2 = JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "second" }] } });
+  // first write ends WITHOUT a trailing newline on the 2nd line (partial)
+  writeFileSync(f, a1 + "\n" + a2);
+  utimesSync(f, new Date(1_000_000), new Date(1_000_000));
+  expect((await parseTranscriptTail(f)).turns).toBe(1); // only the complete first line folded
+  // complete the partial line
+  writeFileSync(f, a1 + "\n" + a2 + "\n");
+  utimesSync(f, new Date(2_000_000), new Date(2_000_000));
+  const info = await parseTranscriptTail(f);
+  expect(info.turns).toBe(2); // second line folded exactly once now
+  expect(info.doing).toBe("second");
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("parseTranscriptTail: multibyte content keeps the byte offset aligned across appends", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cctail5-"));
+  const f = join(dir, "s.jsonl");
+  const a1 = JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "✓ 日本語 café" }] } });
+  const a2 = JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "next" }] } });
+  writeFileSync(f, a1 + "\n");
+  utimesSync(f, new Date(1_000_000), new Date(1_000_000));
+  expect((await parseTranscriptTail(f)).doing).toBe("✓ 日本語 café");
+  writeFileSync(f, a1 + "\n" + a2 + "\n");
+  utimesSync(f, new Date(2_000_000), new Date(2_000_000));
+  const info = await parseTranscriptTail(f);
+  expect(info.doing).toBe("next"); // offset resumed at the correct byte boundary after multibyte line
+  expect(info.turns).toBe(2);
+  rmSync(dir, { recursive: true, force: true });
+});
