@@ -851,6 +851,16 @@ test("foldTail: queued promptSource is treated like typed", () => {
   expect(accInfo(acc).prompt).toBe("queued message");
 });
 
+test("foldTail: a slash command (no promptSource) sets the prompt to the command name", () => {
+  // Slash commands / skills arrive as string content with a <command-name> tag and
+  // NO promptSource (same bucket as tool_results), so the typed/queued gate misses
+  // them. cleanPrompt already collapses the tag to "/foo"; the fold must reach it.
+  const acc = emptyTailAcc();
+  foldTail(acc, { type: "user", message: { role: "user", content:
+    "<command-name>/superpowers:writing-plans</command-name>\n<command-message>writing-plans</command-message>\n<command-args></command-args>" } });
+  expect(accInfo(acc).prompt).toBe("/superpowers:writing-plans");
+});
+
 test("foldTail: system promptSource and tool_result do NOT set/clear prompt", () => {
   const acc = emptyTailAcc();
   foldTail(acc, { type: "user", promptSource: "typed", message: { role: "user", content: [

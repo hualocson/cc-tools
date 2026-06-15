@@ -485,7 +485,11 @@ export function foldTail(acc: TailAcc, e: any): void {
   if (e.type === "user") {
     // A typed/queued prompt's content is usually a plain string (real transcript
     // shape), occasionally a content-block array — cleanPrompt handles both.
-    if (e.promptSource === "typed" || e.promptSource === "queued") {
+    // Slash commands / skills carry NO promptSource (they land in the same bucket
+    // as tool_results), but their string content holds a <command-name> tag — treat
+    // that as a human-originated prompt so the doing-line shows "/foo".
+    const isSlashCommand = typeof content === "string" && content.includes("<command-name>");
+    if (e.promptSource === "typed" || e.promptSource === "queued" || isSlashCommand) {
       acc.pendingPrompt = cleanPrompt(content);
     }
     // tool_result error counting only applies to the array (agent-loop) shape.
