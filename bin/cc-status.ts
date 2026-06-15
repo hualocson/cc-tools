@@ -252,10 +252,11 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   const showPrompt = r.state === "busy" && !!r.prompt;
   const promptText = `${PROMPT_GLYPH} ${r.prompt}`;
   const actionText = ((r.doing || r.title) || "—") + you;
-  // Under a prompt the action line shows only the LIVE action — blank until this
-  // turn acts (foldTail clears `doing` on a new prompt). No title/"—" fallback
-  // here: that fallback is for prompt-less rows, where the title is the best cue.
-  const liveAction = r.doing ? r.doing + you : "";
+  // Under a prompt the action line shows only the LIVE action. Until this turn
+  // acts (foldTail clears `doing` on a new prompt) it reads "Thinking…" rather
+  // than the stale prior action or the title — the agent has the prompt but
+  // hasn't produced its first action yet.
+  const liveAction = r.doing ? r.doing + you : "Thinking…";
   const dimOrCyan = (s: string) => (selected ? `\x1b[1;36m${s}\x1b[0m` : `\x1b[2m${s}\x1b[0m`);
 
   // A grouped child nests one tab past the SESSION column under its session header,

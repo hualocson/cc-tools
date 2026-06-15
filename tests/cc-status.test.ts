@@ -592,13 +592,13 @@ test("formatRow: busy with no prompt → falls back to doing/title", () => {
   expect(plain).not.toContain(""); // the U+EDC5 prompt glyph must be absent
 });
 
-test("formatRow: busy with a prompt but no action yet → blank action line (no title/em-dash)", () => {
+test("formatRow: busy with a prompt but no action yet → 'Thinking…' (no title/em-dash)", () => {
   // The gap after a new prompt: foldTail cleared doing, so the live-action line
-  // stays empty until the agent's first action — it must NOT fall back to the
-  // pane title or "—" the way a prompt-less row does.
+  // reads "Thinking…" until the agent's first action — it must NOT fall back to
+  // the pane title or "—" the way a prompt-less row does.
   const lines = formatRow(row({ state: "busy", doing: "", title: "review", prompt: "do the thing" }), false, 80);
   const action = lines[2].replace(/\x1b\[[0-9;]*m/g, "");
-  expect(action.trim()).toBe(""); // blank until the next action
+  expect(action.trim()).toBe("Thinking…"); // placeholder until the next action
   expect(action).not.toContain("review");
   expect(action).not.toContain("—");
 });
