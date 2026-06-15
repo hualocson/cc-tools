@@ -761,6 +761,10 @@ test("claudePanes transcript field: empty option → undefined", async () => {
   expect(panes.every((p) => p.transcript === undefined || typeof p.transcript === "string")).toBe(true);
 });
 
+test("emptyTailAcc + accInfo: prompt defaults to ''", () => {
+  expect(accInfo(emptyTailAcc()).prompt).toBe("");
+});
+
 test("foldTail: assistant tool_use → doing 'Name  arg' by priority", () => {
   const acc = emptyTailAcc();
   foldTail(acc, { type: "assistant", message: { role: "assistant", content: [
@@ -837,7 +841,7 @@ test("parseTranscriptTail: extracts doing, mtime-gates, reads only the delta", a
 
 test("parseTranscriptTail: missing file → empty TailInfo", async () => {
   const info = await parseTranscriptTail(join(tmpdir(), "nope-" + process.pid, "x.jsonl"));
-  expect(info).toEqual({ doing: "", mode: null, turns: 0, errors: 0 });
+  expect(info).toEqual({ doing: "", prompt: "", mode: null, turns: 0, errors: 0 });
 });
 
 test("parseTranscriptTail: shrunk file resets and re-parses from top", async () => {

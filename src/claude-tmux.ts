@@ -367,6 +367,7 @@ export async function newestTranscriptMtime(cwd: string): Promise<number | null>
 /** Extracted summary of a transcript tail; see parseTranscriptTail. */
 export interface TailInfo {
   doing: string; // rendered action line; "" when nothing extractable
+  prompt: string; // pending user prompt for the idle→busy gap; "" when none
   mode: string | null; // last `mode` entry value (normal | plan | acceptEdits | …)
   turns: number; // assistant-message count
   errors: number; // trailing consecutive tool_result.is_error===true count
@@ -375,13 +376,14 @@ export interface TailInfo {
 /** Mutable fold state for streaming a transcript; accInfo projects it. */
 export interface TailAcc {
   doing: string; // doing candidate from the most recent assistant message
+  pendingPrompt: string; // user prompt awaiting the next assistant action
   mode: string | null;
   turns: number;
   errors: number;
 }
 
 export function emptyTailAcc(): TailAcc {
-  return { doing: "", mode: null, turns: 0, errors: 0 };
+  return { doing: "", pendingPrompt: "", mode: null, turns: 0, errors: 0 };
 }
 
 /** Parse one JSONL line; null on blank/garbage (the schema is Claude-internal). */
@@ -482,7 +484,7 @@ export function foldTail(acc: TailAcc, e: any): void {
 }
 
 export function accInfo(acc: TailAcc): TailInfo {
-  return { doing: acc.doing, mode: acc.mode, turns: acc.turns, errors: acc.errors };
+  return { doing: acc.doing, prompt: acc.pendingPrompt, mode: acc.mode, turns: acc.turns, errors: acc.errors };
 }
 
 const tailCache = new Map<string, { mtime: number; size: number; offset: number; acc: TailAcc }>();
@@ -512,7 +514,7 @@ async function readTranscriptTail(path: string): Promise<TailInfo> {
     const s = await stat(path);
     st = { mtimeMs: s.mtimeMs, size: s.size };
   } catch {
-    return { doing: "", mode: null, turns: 0, errors: 0 };
+    return { doing: "", prompt: "", mode: null, turns: 0, errors: 0 };
   }
   let entry = tailCache.get(path);
   if (entry && entry.mtime === st.mtimeMs && entry.size === st.size) {
