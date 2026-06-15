@@ -2,7 +2,7 @@
 // Creates throwaway tmux sessions (named cctest-*) and tears them down after.
 
 import { afterAll, expect, test } from "bun:test";
-import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isWaitingPrompt, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, setPaneTranscript, transcriptPathFromEvent, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, emptyTailAcc, foldTail, accDoing, parseTailLine, parseTranscriptTail, type GitState, type Pane } from "../src/claude-tmux.ts";
+import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isWaitingPrompt, newestJsonl, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, setPaneTranscript, transcriptPathFromEvent, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, emptyTailAcc, foldTail, accInfo, parseTailLine, parseTranscriptTail, type GitState, type Pane } from "../src/claude-tmux.ts";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
@@ -358,6 +358,21 @@ test("newestJsonlMtime returns newest .jsonl mtime, ignores non-jsonl, null when
     rmSync(dir, { recursive: true, force: true });
   }
   expect(await newestJsonlMtime(join(dir, "does-not-exist"))).toBe(null);
+});
+
+test("newestJsonl returns newest .jsonl name+mtime, ignores non-jsonl, null when absent", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ccnj-"));
+  const old = join(dir, "old.jsonl");
+  const recent = join(dir, "new.jsonl");
+  writeFileSync(old, "{}\n");
+  writeFileSync(recent, "{}\n");
+  writeFileSync(join(dir, "ignore.txt"), "x\n");
+  utimesSync(old, new Date(1_000_000), new Date(1_000_000));
+  utimesSync(recent, new Date(2_000_000), new Date(2_000_000));
+  const got = await newestJsonl(dir);
+  expect(got).toEqual({ name: "new.jsonl", mtimeMs: 2_000_000 });
+  expect(await newestJsonl(join(dir, "does-not-exist"))).toBe(null);
+  rmSync(dir, { recursive: true, force: true });
 });
 
 function row(paneId: string, state: Row["state"]): Row {
@@ -751,12 +766,12 @@ test("foldTail: assistant tool_use → doing 'Name  arg' by priority", () => {
     { type: "text", text: "thinking" },
     { type: "tool_use", name: "Edit", input: { file_path: "/x/auth.ts" } },
   ] } });
-  expect(accDoing(acc)).toBe("Edit  /x/auth.ts");
+  expect(accInfo(acc).doing).toBe("Edit  /x/auth.ts");
 
   foldTail(acc, { type: "assistant", message: { role: "assistant", content: [
     { type: "tool_use", name: "Bash", input: { command: "bun test", description: "run suite" } },
   ] } });
-  expect(accDoing(acc)).toBe("Bash  run suite"); // description beats command
+  expect(accInfo(acc).doing).toBe("Bash  run suite"); // description beats command
 });
 
 test("foldTail: assistant ending in text → first non-empty line", () => {
@@ -764,7 +779,7 @@ test("foldTail: assistant ending in text → first non-empty line", () => {
   foldTail(acc, { type: "assistant", message: { role: "assistant", content: [
     { type: "text", text: "\n\n✓ done: shipped it\nsecond line" },
   ] } });
-  expect(accDoing(acc)).toBe("✓ done: shipped it");
+  expect(accInfo(acc).doing).toBe("✓ done: shipped it");
 });
 
 test("foldTail: mode, turns, trailing errors", () => {
@@ -787,7 +802,7 @@ test("foldTail: meta + unknown + malformed entries are ignored for doing", () =>
   foldTail(acc, { type: "ai-title", aiTitle: "Some Title" });
   foldTail(acc, { type: "last-prompt", lastPrompt: "go" });
   foldTail(acc, { type: "weird-future-type" });
-  expect(accDoing(acc)).toBe("hello"); // unchanged by the trailing meta/unknown
+  expect(accInfo(acc).doing).toBe("hello"); // unchanged by the trailing meta/unknown
 });
 
 test("parseTailLine tolerates blank and garbage", () => {

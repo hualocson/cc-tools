@@ -325,29 +325,38 @@ export function transcriptDir(cwd: string): string {
 }
 
 /**
- * Newest *.jsonl mtime (epoch ms) in a directory, or null if the directory is
- * absent/empty or holds no transcripts. The live session's transcript is the one
- * currently being written, so it has the newest mtime. The only disk read this
- * feature introduces. Split from cwd encoding so the scan is unit-testable.
+ * Newest .jsonl in a directory as {name, mtimeMs}, or null if the dir is
+ * absent/empty or holds no transcripts. The single dir-scan primitive; both the
+ * mtime-only and name-needing callers project from it. Pure but for the disk read.
  */
-export async function newestJsonlMtime(dir: string): Promise<number | null> {
+export async function newestJsonl(dir: string): Promise<{ name: string; mtimeMs: number } | null> {
   let names: string[];
   try {
     names = await readdir(dir);
   } catch {
     return null; // dir absent (fresh session, never written)
   }
-  let newest: number | null = null;
+  let best: { name: string; mtimeMs: number } | null = null;
   for (const name of names) {
     if (!name.endsWith(".jsonl")) continue;
     try {
       const { mtimeMs } = await stat(join(dir, name));
-      if (newest === null || mtimeMs > newest) newest = mtimeMs;
+      if (best === null || mtimeMs > best.mtimeMs) best = { name, mtimeMs };
     } catch {
       // file vanished between readdir and stat — skip it
     }
   }
-  return newest;
+  return best;
+}
+
+/**
+ * Newest *.jsonl mtime (epoch ms) in a directory, or null if the directory is
+ * absent/empty or holds no transcripts. The live session's transcript is the one
+ * currently being written, so it has the newest mtime. The only disk read this
+ * feature introduces. Split from cwd encoding so the scan is unit-testable.
+ */
+export async function newestJsonlMtime(dir: string): Promise<number | null> {
+  return (await newestJsonl(dir))?.mtimeMs ?? null;
 }
 
 /** Newest transcript mtime for a working directory; see newestJsonlMtime. */
@@ -363,7 +372,7 @@ export interface TailInfo {
   errors: number; // trailing consecutive tool_result.is_error===true count
 }
 
-/** Mutable fold state for streaming a transcript; accDoing/accInfo project it. */
+/** Mutable fold state for streaming a transcript; accInfo projects it. */
 export interface TailAcc {
   doing: string; // doing candidate from the most recent assistant message
   mode: string | null;
@@ -431,10 +440,6 @@ export function foldTail(acc: TailAcc, e: any): void {
       if (c?.type === "tool_result") acc.errors = c.is_error === true ? acc.errors + 1 : 0;
     }
   }
-}
-
-export function accDoing(acc: TailAcc): string {
-  return acc.doing;
 }
 
 export function accInfo(acc: TailAcc): TailInfo {

@@ -10,6 +10,7 @@ import {
   formatGitState,
   gitState,
   type GitState,
+  newestJsonl,
   newestTranscriptMtime,
   parseTranscriptTail,
   type Pane,
@@ -21,29 +22,7 @@ import {
   transcriptDir,
 } from "../src/claude-tmux.ts";
 import { emitKeypressEvents } from "node:readline";
-import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
-
-/** Newest .jsonl filename in a transcript dir, or null. (newestJsonlMtime gives
- *  the mtime; this gives the name so we can parse that exact file.) */
-async function newestJsonlName(dir: string): Promise<string | null> {
-  let names: string[];
-  try {
-    names = await readdir(dir);
-  } catch {
-    return null;
-  }
-  let best: string | null = null;
-  let bestM = -1;
-  for (const n of names) {
-    if (!n.endsWith(".jsonl")) continue;
-    try {
-      const { mtimeMs } = await stat(join(dir, n));
-      if (mtimeMs > bestM) { bestM = mtimeMs; best = n; }
-    } catch { /* vanished — skip */ }
-  }
-  return best;
-}
 
 const PROG = "cc-status";
 const die = (msg: string): never => {
@@ -730,8 +709,8 @@ async function refresh(): Promise<void> {
       if (!tpath) {
         const cwd = paneCwd.get(r.paneId) ?? "";
         if ((cwdCount.get(cwd) ?? 0) === 1) {
-          const name = await newestJsonlName(transcriptDir(cwd));
-          tpath = name ? join(transcriptDir(cwd), name) : undefined;
+          const newest = await newestJsonl(transcriptDir(cwd));
+          tpath = newest ? join(transcriptDir(cwd), newest.name) : undefined;
         }
       }
       r.doing = tpath ? (await parseTranscriptTail(tpath)).doing : "";
