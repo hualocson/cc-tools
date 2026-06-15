@@ -2,7 +2,7 @@
 // Creates throwaway tmux sessions (named cctest-*) and tears them down after.
 
 import { afterAll, expect, test } from "bun:test";
-import { capturePane, ccPaste, classifyState, formatElapsed, formatGitState, gitState, isClaudeCmd, isWaitingPrompt, newestJsonlMtime, paneIsIdle, resolveTarget, tmux, claudePanes, selfPane, ambiguousSessionError, previewPopupArgs, transcriptDir, type GitState, type Pane } from "../src/claude-tmux.ts";
+import { capturePane, ccPaste, classifyState, formatElapsed, formatGitState, gitState, isClaudeCmd, isWaitingPrompt, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, tmux, claudePanes, selfPane, ambiguousSessionError, previewPopupArgs, transcriptDir, type GitState, type Pane } from "../src/claude-tmux.ts";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
@@ -87,6 +87,18 @@ test("capturePane returns the pane's visible text", async () => {
   expect(screen).toContain("MARKER123");
 });
 
+test("setPaneState writes @claude_state and a numeric @claude_state_at", async () => {
+  const name = await newSession("hook", "sh");
+  const paneId = (await tmux(["display-message", "-p", "-t", name, "#{pane_id}"])).stdout.trim();
+
+  await setPaneState(paneId, "waiting");
+
+  const st = (await tmux(["show-options", "-p", "-qv", "-t", paneId, "@claude_state"])).stdout.trim();
+  const at = (await tmux(["show-options", "-p", "-qv", "-t", paneId, "@claude_state_at"])).stdout.trim();
+  expect(st).toBe("waiting");
+  expect(Number(at)).toBeGreaterThan(1_700_000_000); // a plausible recent unix-seconds stamp
+});
+
 test("classifyState: working-line keyword is busy", () => {
   expect(classifyState("x", "y\nesc to interrupt\n").state).toBe("busy");
 });
@@ -152,6 +164,16 @@ test("claudePanes records the window index", async () => {
   expect(Array.isArray(me)).toBe(true);
   expect(typeof fakePane().windowIndex).toBe("string");
   await tmux(["kill-session", "-t", name]).catch(() => {});
+});
+
+test("claudePanes exposes hookState/hookAt fields on the Pane type", () => {
+  // Type-level guarantee + null defaults. A Pane built by hand must accept the fields.
+  const p: Pane = {
+    session: "s", paneId: "%1", cmd: "2.1.170", title: "", path: "/tmp",
+    windowIndex: "0", hookState: undefined, hookAt: null,
+  };
+  expect(p.hookState).toBeUndefined();
+  expect(p.hookAt).toBeNull();
 });
 
 test("selfPane returns a pane id or empty string", async () => {

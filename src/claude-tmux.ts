@@ -17,6 +17,8 @@ export interface Pane {
   title: string;
   path: string;
   windowIndex: string;
+  hookState?: string; // @claude_state set by cc-hook; undefined when unset (no hooks / pre-install)
+  hookAt?: number | null; // @claude_state_at as epoch MS; null when unset
 }
 
 /** A worktree's git working-tree status: branch, changed-file count, ahead/behind base. */
@@ -125,13 +127,26 @@ export async function claudePanes(): Promise<Pane[]> {
     "#{pane_title}",
     "#{pane_current_path}",
     "#{window_index}",
+    "#{@claude_state}", // pane option set by cc-hook; empty when unset
+    "#{@claude_state_at}", // unix seconds; empty when unset
   ].join("\t");
   const { stdout } = await tmux(["list-panes", "-a", "-F", fmt]);
   const panes: Pane[] = [];
   for (const line of stdout.split("\n")) {
     if (!line) continue;
-    const [session, paneId, cmd, title, path, windowIndex] = line.split("\t");
-    if (isClaudeCmd(cmd)) panes.push({ session, paneId, cmd, title, path, windowIndex });
+    const [session, paneId, cmd, title, path, windowIndex, hookState, hookAt] = line.split("\t");
+    if (!isClaudeCmd(cmd)) continue;
+    const atSec = Number(hookAt);
+    panes.push({
+      session,
+      paneId,
+      cmd,
+      title,
+      path,
+      windowIndex,
+      hookState: hookState ? hookState : undefined,
+      hookAt: hookAt && Number.isFinite(atSec) ? atSec * 1000 : null, // seconds → ms
+    });
   }
   return panes;
 }
@@ -202,6 +217,19 @@ export async function resolveTarget(target: string): Promise<string> {
 /** The visible text of a target pane (single capture-pane -p, no diff sleep). */
 export async function capturePane(target: string): Promise<string> {
   return (await tmux(["capture-pane", "-p", "-t", target])).stdout;
+}
+
+/**
+ * Stamp a pane's Claude state for the live monitor. Writes two tmux PANE options
+ * on <paneId>: @claude_state (busy|waiting|idle) and @claude_state_at (unix
+ * seconds). Pane-scoped so two Claudes in one session stay distinct; the options
+ * die with the pane, so there is no stale-file cleanup. Written by cc-hook from
+ * Claude Code lifecycle hooks; read back by claudePanes.
+ */
+export async function setPaneState(paneId: string, state: string): Promise<void> {
+  const now = Math.floor(Date.now() / 1000);
+  await tmux(["set-option", "-p", "-t", paneId, "@claude_state", state]);
+  await tmux(["set-option", "-p", "-t", paneId, "@claude_state_at", String(now)]);
 }
 
 /**
