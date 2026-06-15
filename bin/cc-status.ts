@@ -61,10 +61,15 @@ function truncate(s: string, n: number): string {
   return a.length <= n ? s : a.slice(0, Math.max(0, n - 1)).join("") + "…";
 }
 
-/** Truncate-then-pad a field to a fixed column width. */
+/**
+ * Truncate-then-pad a field to a fixed column width, counted in CODE POINTS. Pad
+ * with explicit spaces rather than String.padEnd, which counts UTF-16 units and so
+ * under-pads any field holding a supplementary-plane glyph (e.g. the Nerd Font
+ * FRESH_GLYPH is a surrogate pair: 1 code point, 2 units). Pure.
+ */
 function fit(s: string, n: number): string {
   const a = [...s];
-  return a.length > n ? a.slice(0, n - 1).join("") + "…" : s.padEnd(n);
+  return a.length > n ? a.slice(0, n - 1).join("") + "…" : s + " ".repeat(n - a.length);
 }
 
 /**
@@ -155,6 +160,8 @@ export function formatHeader(
  * is applied separately by styleRow1. Pure; render only.
  */
 function stateCell(s: Row["state"], fresh = false): string {
+  // fit pads by code points, so the single-cell FRESH_GLYPH (a surrogate pair that
+  // counts as 1 code point) aligns like every other glyph — no width special-casing.
   return fit(stateText(s, null, fresh), STATE_W);
 }
 
@@ -215,7 +222,7 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
     const win = "w" + r.windowIndex + "  ";
     const elapsedCell = r.timer ? "  " + r.timer : "";
     const elapsedW = [...elapsedCell].length;
-    const budget = Math.max(1, cols - [...lead].length - [...marker].length - nest.length - [...win].length - elapsedW);
+    const budget = Math.max(1, cols - STATE_W - [...marker].length - nest.length - [...win].length - elapsedW);
     const doing = fit((r.title || "—") + you, budget);
     const plain = truncate(lead + marker + nest + win + doing + elapsedCell, cols);
     if (selected) return [`\x1b[1;36m${plain}\x1b[0m`, ""];
@@ -229,7 +236,7 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   const metrics = [branch, git, r.timer ?? ""].filter(Boolean).join("  ");
   const metricsCell = metrics ? "  " + metrics : ""; // 2-space min gap from the label
   const metricsW = [...metricsCell].length;
-  const budget = Math.max(1, cols - [...lead].length - [...marker].length - metricsW);
+  const budget = Math.max(1, cols - STATE_W - [...marker].length - metricsW);
   const ident = fitSessionLabel(r.label, budget);
   const l1plain = truncate(lead + marker + ident + metricsCell, cols);
 

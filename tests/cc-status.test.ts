@@ -221,6 +221,15 @@ test("formatRow: the STATE label is fixed-width, so the SESSION label aligns", (
   expect(busy.indexOf("x")).toBe(idle.indexOf("x")); // label starts at the same column regardless of state
 });
 
+test("formatRow: a fresh-idle row aligns its SESSION column with a normal idle row", () => {
+  // FRESH_GLYPH is a supplementary-plane surrogate pair (1 code point, 1 cell). fit
+  // pads by code points, so the SESSION column lands at the same place as a plain ○ row.
+  // Compare CODE-POINT indices ([...str]), not String.indexOf (which counts UTF-16 units).
+  const fresh = [...formatRow(row({ state: "idle", fresh: true, label: "x" }), false, 80)[0].replace(/\x1b\[[0-9;]*m/g, "")];
+  const idle = [...formatRow(row({ state: "idle", fresh: false, label: "x" }), false, 80)[0].replace(/\x1b\[[0-9;]*m/g, "")];
+  expect(fresh.indexOf("x")).toBe(idle.indexOf("x")); // same display column
+});
+
 test("column alignment: flat row, group header, and 'SESSION' label share one column", () => {
   const flat = formatRow(row({ state: "idle", label: "bp#704" }), false, 80)[0].replace(/\x1b\[[0-9;]*m/g, "");
   const header = formatHeader({ session: "bp#710", count: 2, busy: 0, waiting: 0 }, 80).replace(/\x1b\[[0-9;]*m/g, "");
