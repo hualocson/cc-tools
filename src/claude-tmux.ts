@@ -355,6 +355,92 @@ export async function newestTranscriptMtime(cwd: string): Promise<number | null>
   return newestJsonlMtime(transcriptDir(cwd));
 }
 
+/** Extracted summary of a transcript tail; see parseTranscriptTail. */
+export interface TailInfo {
+  doing: string; // rendered action line; "" when nothing extractable
+  mode: string | null; // last `mode` entry value (normal | plan | acceptEdits | …)
+  turns: number; // assistant-message count
+  errors: number; // trailing consecutive tool_result.is_error===true count
+}
+
+/** Mutable fold state for streaming a transcript; accDoing/accInfo project it. */
+export interface TailAcc {
+  doing: string; // doing candidate from the most recent assistant message
+  mode: string | null;
+  turns: number;
+  errors: number;
+}
+
+export function emptyTailAcc(): TailAcc {
+  return { doing: "", mode: null, turns: 0, errors: 0 };
+}
+
+/** Parse one JSONL line; null on blank/garbage (the schema is Claude-internal). */
+export function parseTailLine(line: string): any | null {
+  const t = line.trim();
+  if (!t) return null;
+  try {
+    return JSON.parse(t);
+  } catch {
+    return null;
+  }
+}
+
+/** The useful argument of a tool_use input, by priority. Pure. */
+export function toolArg(input: unknown): string {
+  if (!input || typeof input !== "object") return "";
+  const o = input as Record<string, unknown>;
+  for (const k of ["description", "file_path", "command"]) {
+    if (typeof o[k] === "string" && o[k]) return o[k] as string;
+  }
+  const first = Object.values(o).find((v) => typeof v === "string" && v);
+  return (first as string) ?? "";
+}
+
+/**
+ * Fold one parsed transcript entry into the accumulator. Recognises assistant /
+ * user / mode entries; ignores meta (last-prompt, ai-title) and unknown types.
+ * `doing` is recomputed from each assistant message: its last content block —
+ * a tool_use → "<Name>  <arg>", else a text block → first non-empty line.
+ */
+export function foldTail(acc: TailAcc, e: any): void {
+  if (!e || typeof e !== "object") return;
+  if (e.type === "mode" && typeof e.mode === "string") {
+    acc.mode = e.mode;
+    return;
+  }
+  const content = e?.message?.content;
+  if (e.type === "assistant" && Array.isArray(content)) {
+    acc.turns++;
+    const last = content[content.length - 1];
+    if (last?.type === "tool_use") {
+      const arg = toolArg(last.input);
+      acc.doing = arg ? `${last.name}  ${arg}` : String(last.name ?? "");
+    } else {
+      // last block is text (or anything else): use the last text block's first line
+      const text = [...content].reverse().find((c) => c?.type === "text" && typeof c.text === "string");
+      if (text) {
+        const firstLine = text.text.split("\n").map((s: string) => s.trim()).find((s: string) => s);
+        if (firstLine) acc.doing = firstLine;
+      }
+    }
+    return;
+  }
+  if (e.type === "user" && Array.isArray(content)) {
+    for (const c of content) {
+      if (c?.type === "tool_result") acc.errors = c.is_error === true ? acc.errors + 1 : 0;
+    }
+  }
+}
+
+export function accDoing(acc: TailAcc): string {
+  return acc.doing;
+}
+
+export function accInfo(acc: TailAcc): TailInfo {
+  return { doing: acc.doing, mode: acc.mode, turns: acc.turns, errors: acc.errors };
+}
+
 /**
  * Human elapsed time from milliseconds: "14s", "6m 41s", "12m", "2h 3m". Seconds
  * are dropped once the duration reaches `coarseAfterMs` (at that scale they're

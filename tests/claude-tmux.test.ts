@@ -2,7 +2,7 @@
 // Creates throwaway tmux sessions (named cctest-*) and tears them down after.
 
 import { afterAll, expect, test } from "bun:test";
-import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isWaitingPrompt, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, setPaneTranscript, transcriptPathFromEvent, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, type GitState, type Pane } from "../src/claude-tmux.ts";
+import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isWaitingPrompt, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, setPaneTranscript, transcriptPathFromEvent, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, emptyTailAcc, foldTail, accDoing, parseTailLine, type GitState, type Pane } from "../src/claude-tmux.ts";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
@@ -724,4 +724,56 @@ test("claudePanes transcript field: empty option → undefined", async () => {
   // via a discovered pane, or trivially true when no Claude panes are running.
   const panes = await claudePanes();
   expect(panes.every((p) => p.transcript === undefined || typeof p.transcript === "string")).toBe(true);
+});
+
+test("foldTail: assistant tool_use → doing 'Name  arg' by priority", () => {
+  const acc = emptyTailAcc();
+  foldTail(acc, { type: "assistant", message: { role: "assistant", content: [
+    { type: "text", text: "thinking" },
+    { type: "tool_use", name: "Edit", input: { file_path: "/x/auth.ts" } },
+  ] } });
+  expect(accDoing(acc)).toBe("Edit  /x/auth.ts");
+
+  foldTail(acc, { type: "assistant", message: { role: "assistant", content: [
+    { type: "tool_use", name: "Bash", input: { command: "bun test", description: "run suite" } },
+  ] } });
+  expect(accDoing(acc)).toBe("Bash  run suite"); // description beats command
+});
+
+test("foldTail: assistant ending in text → first non-empty line", () => {
+  const acc = emptyTailAcc();
+  foldTail(acc, { type: "assistant", message: { role: "assistant", content: [
+    { type: "text", text: "\n\n✓ done: shipped it\nsecond line" },
+  ] } });
+  expect(accDoing(acc)).toBe("✓ done: shipped it");
+});
+
+test("foldTail: mode, turns, trailing errors", () => {
+  const acc = emptyTailAcc();
+  foldTail(acc, { type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", name: "Bash", input: { command: "x" } }] } });
+  foldTail(acc, { type: "user", message: { role: "user", content: [{ type: "tool_result", is_error: true }] } });
+  foldTail(acc, { type: "user", message: { role: "user", content: [{ type: "tool_result", is_error: true }] } });
+  foldTail(acc, { type: "mode", mode: "plan" });
+  expect(acc.turns).toBe(1);
+  expect(acc.errors).toBe(2);
+  expect(acc.mode).toBe("plan");
+  // a successful result resets the trailing error run
+  foldTail(acc, { type: "user", message: { role: "user", content: [{ type: "tool_result", is_error: false }] } });
+  expect(acc.errors).toBe(0);
+});
+
+test("foldTail: meta + unknown + malformed entries are ignored for doing", () => {
+  const acc = emptyTailAcc();
+  foldTail(acc, { type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "hello" }] } });
+  foldTail(acc, { type: "ai-title", aiTitle: "Some Title" });
+  foldTail(acc, { type: "last-prompt", lastPrompt: "go" });
+  foldTail(acc, { type: "weird-future-type" });
+  expect(accDoing(acc)).toBe("hello"); // unchanged by the trailing meta/unknown
+});
+
+test("parseTailLine tolerates blank and garbage", () => {
+  expect(parseTailLine("")).toBe(null);
+  expect(parseTailLine("   ")).toBe(null);
+  expect(parseTailLine("{bad json")).toBe(null);
+  expect(parseTailLine('{"type":"mode","mode":"normal"}')).toEqual({ type: "mode", mode: "normal" });
 });
