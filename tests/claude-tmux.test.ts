@@ -2,7 +2,7 @@
 // Creates throwaway tmux sessions (named cctest-*) and tears them down after.
 
 import { afterAll, expect, test } from "bun:test";
-import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isWaitingPrompt, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, type GitState, type Pane } from "../src/claude-tmux.ts";
+import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isWaitingPrompt, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, setPaneTranscript, transcriptPathFromEvent, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, type GitState, type Pane } from "../src/claude-tmux.ts";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
@@ -699,4 +699,20 @@ test("mergeHooks does not treat a lookalike command as already-wired", () => {
   expect(added).toContain("Stop");
   expect(settings.hooks.Stop.length).toBe(2); // lookalike + the real cc-hook entry
   expect(settings.hooks.Stop.some((e: any) => e.hooks[0].command === "/home/u/bin/cc-hook idle")).toBe(true);
+});
+
+test("transcriptPathFromEvent pulls transcript_path, null when absent/garbage", () => {
+  expect(transcriptPathFromEvent('{"transcript_path":"/a/b/c.jsonl","x":1}')).toBe("/a/b/c.jsonl");
+  expect(transcriptPathFromEvent('{"x":1}')).toBe(null);
+  expect(transcriptPathFromEvent("not json")).toBe(null);
+  expect(transcriptPathFromEvent("")).toBe(null);
+  expect(transcriptPathFromEvent('{"transcript_path":42}')).toBe(null); // non-string
+});
+
+test("setPaneTranscript writes @claude_transcript", async () => {
+  const name = await newSession("tpath", "sh");
+  const paneId = (await tmux(["display-message", "-p", "-t", name, "#{pane_id}"])).stdout.trim();
+  await setPaneTranscript(paneId, "/Users/son/.claude/projects/x/sess.jsonl");
+  const v = (await tmux(["show-options", "-p", "-qv", "-t", paneId, "@claude_transcript"])).stdout.trim();
+  expect(v).toBe("/Users/son/.claude/projects/x/sess.jsonl");
 });

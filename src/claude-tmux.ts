@@ -233,6 +233,30 @@ export async function setPaneState(paneId: string, state: string): Promise<void>
 }
 
 /**
+ * Stamp the pane's exact Claude transcript path (@claude_transcript) so cc-status
+ * can map a pane to its .jsonl without guessing — the fix for multiple Claudes
+ * sharing one cwd. Written by cc-hook; read back by claudePanes. Pane-scoped, so
+ * it dies with the pane (no stale-file cleanup).
+ */
+export async function setPaneTranscript(paneId: string, path: string): Promise<void> {
+  await tmux(["set-option", "-p", "-t", paneId, "@claude_transcript", path]);
+}
+
+/**
+ * Extract `transcript_path` from a Claude Code hook event JSON (the stdin payload).
+ * Returns null on missing field, non-string value, or unparseable input — callers
+ * must tolerate hooks that fire without a path. Pure.
+ */
+export function transcriptPathFromEvent(json: string): string | null {
+  try {
+    const o = JSON.parse(json);
+    return typeof o?.transcript_path === "string" ? o.transcript_path : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Per-frame state classification for the live monitor. Precedence:
  *   1. "esc to interrupt" or an elapsed "(<n>s · " timer → busy (active
  *      generation never coexists with a menu).
