@@ -171,6 +171,12 @@ test("reconcileState: hook present on first frame is trusted (not unknown)", () 
   expect(reconcileState("waiting", undefined, MENU_SCREEN).state).toBe("waiting");
 });
 
+test("reconcileState: an unrecognised hook value falls back to scraping", () => {
+  expect(reconcileState("garbage", undefined, IDLE_SCREEN).state).toBe("unknown"); // first frame
+  expect(reconcileState("garbage", IDLE_SCREEN, IDLE_SCREEN).state).toBe("idle"); // settled
+  expect(reconcileState("garbage", IDLE_SCREEN, BUSY_SCREEN).state).toBe("busy"); // timer visible
+});
+
 test("isWaitingPrompt: numbered menu cursor is waiting", () => {
   expect(isWaitingPrompt("Some output\n❯ 1. Yes\n  2. No, tell Claude (esc)\n")).toBe(true);
 });
