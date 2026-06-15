@@ -673,6 +673,37 @@ export function filterRows(rows: Row[], query: string): Row[] {
   return scored.map((s) => s.row);
 }
 
+/** A keypress reduced to the only two fields the dispatcher cares about. */
+export interface DecodedKey {
+  name?: string;
+  ctrl: boolean;
+}
+
+/**
+ * Normalize a Node/Bun keypress for terminals using the Kitty keyboard protocol
+ * or xterm `modifyOtherKeys`, where `Ctrl`+<letter> arrives as an unparsed CSI
+ * sequence (readline reports `name:"undefined"`, `ctrl:false`, no `str`) instead
+ * of a C0 control byte. Those are decoded back to `{name, ctrl}`; everything
+ * readline already understood (legacy control bytes, normal keys) passes through.
+ *
+ *   Kitty:            CSI <codepoint> ; <mods> u      e.g. ESC[106;5u  (j, Ctrl)
+ *   modifyOtherKeys:  CSI 27 ; <mods> ; <codepoint> ~ e.g. ESC[27;5;106~
+ *
+ * `mods` is `1 + bitmask` (shift 1, alt 2, ctrl 4), so Ctrl is `(mods-1) & 4`. Pure.
+ */
+export function decodeKey(key: { name?: string; ctrl?: boolean; sequence?: string }): DecodedKey {
+  if (key.name && key.name !== "undefined") return { name: key.name, ctrl: !!key.ctrl };
+  const seq = key.sequence ?? "";
+  let m = /^\x1b\[(\d+);(\d+)u$/.exec(seq);
+  if (!m) {
+    const mok = /^\x1b\[27;(\d+);(\d+)~$/.exec(seq);
+    if (mok) m = [seq, mok[2], mok[1]] as unknown as RegExpExecArray; // → [_, codepoint, mods]
+  }
+  if (!m) return { name: key.name, ctrl: !!key.ctrl };
+  const ctrl = ((Number(m[2]) - 1) & 4) !== 0;
+  return { name: String.fromCodePoint(Number(m[1])).toLowerCase(), ctrl };
+}
+
 // ───────────────────────── interactive loop (untested) ─────────────────────────
 
 type Mode = "list" | "compose" | "confirm" | "filter";
@@ -1014,16 +1045,23 @@ function attemptSend(): void {
   void send();
 }
 
-function onKey(str: string | undefined, key: { name?: string; ctrl?: boolean; meta?: boolean }): void {
+function onKey(
+  str: string | undefined,
+  key: { name?: string; ctrl?: boolean; meta?: boolean; sequence?: string },
+): void {
+  // Decode Kitty/modifyOtherKeys Ctrl-combos that readline leaves unparsed, so
+  // every mode sees a consistent {name, ctrl} regardless of the terminal protocol.
+  const { name, ctrl } = decodeKey(key);
+  const meta = key.meta;
   if (state.mode === "list") {
-    if (key.ctrl && key.name === "c") return shutdown(0);
-    if (str === "/" && !key.ctrl && !key.meta) {
+    if (ctrl && name === "c") return shutdown(0);
+    if (str === "/" && !ctrl && !meta) {
       state.mode = "filter";
       state.query = "";
       render();
       return;
     }
-    switch (key.name) {
+    switch (name) {
       case "q":
         return shutdown(0);
       case "up":
@@ -1049,49 +1087,49 @@ function onKey(str: string | undefined, key: { name?: string; ctrl?: boolean; me
     }
     render();
   } else if (state.mode === "compose") {
-    if (key.name === "escape") {
+    if (name === "escape") {
       state.mode = "list";
       state.buffer = "";
-    } else if (key.ctrl && key.name === "d") {
+    } else if (ctrl && name === "d") {
       return attemptSend();
-    } else if (key.name === "return") {
+    } else if (name === "return") {
       state.buffer += "\n";
-    } else if (key.name === "backspace") {
+    } else if (name === "backspace") {
       state.buffer = state.buffer.slice(0, -1);
-    } else if (str && !key.ctrl && !key.meta) {
+    } else if (str && !ctrl && !meta) {
       state.buffer += str;
     } else {
       return;
     }
     render();
   } else if (state.mode === "confirm") {
-    if (key.name === "y") return void send();
-    if (key.name === "n" || key.name === "escape") {
+    if (name === "y") return void send();
+    if (name === "n" || name === "escape") {
       state.mode = "compose"; // back to the composer, text preserved
       render();
     }
   } else if (state.mode === "filter") {
-    if (key.ctrl && key.name === "c") return shutdown(0);
-    if (key.name === "escape") {
+    if (ctrl && name === "c") return shutdown(0);
+    if (name === "escape") {
       state.mode = "list";
       state.query = "";
-    } else if (key.name === "return") {
+    } else if (name === "return") {
       // Enter (\r) = jump to the selected match, then drop the transient filter.
       state.mode = "list";
       state.query = "";
       void jump();
       render();
       return;
-    } else if ((key.ctrl && key.name === "j") || key.name === "enter" || key.name === "down") {
-      // Ctrl-J arrives as a linefeed (\n) — matched here as ctrl+j OR name "enter",
-      // distinct from Enter's "return" (\r), so it never triggers the jump above.
+    } else if ((ctrl && name === "j") || name === "enter" || name === "down") {
+      // Ctrl-J: kitty/modifyOtherKeys decode to ctrl+j; legacy linefeed (\n) lands
+      // as name "enter". Both are distinct from Enter's "return" (\r) jump above.
       moveCursor(1);
-    } else if ((key.ctrl && key.name === "k") || key.name === "up") {
+    } else if ((ctrl && name === "k") || name === "up") {
       moveCursor(-1);
-    } else if (key.name === "backspace") {
+    } else if (name === "backspace") {
       state.query = state.query.slice(0, -1);
       reparkCursor();
-    } else if (str && !key.ctrl && !key.meta) {
+    } else if (str && !ctrl && !meta) {
       state.query += str;
       reparkCursor();
     } else {

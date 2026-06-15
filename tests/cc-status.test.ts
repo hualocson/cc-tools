@@ -17,6 +17,7 @@ import {
   viewport,
   fuzzyScore,
   filterRows,
+  decodeKey,
   type DisplayLine,
   type Row,
 } from "../bin/cc-status.ts";
@@ -731,4 +732,29 @@ test("filterRows: ranks the better match first", () => {
   const tight = row({ paneId: "%t", label: "bp#704", session: "bp#704", path: "/bp" });
   const loose = row({ paneId: "%l", label: "backup-please", session: "backup-please", path: "/x" });
   expect(filterRows([loose, tight], "bp").map((r) => r.paneId)).toEqual(["%t", "%l"]);
+});
+
+test("decodeKey: readline-parsed keys pass through unchanged", () => {
+  expect(decodeKey({ name: "k", ctrl: true, sequence: "" })).toEqual({ name: "k", ctrl: true });
+  expect(decodeKey({ name: "enter", ctrl: false, sequence: "\n" })).toEqual({ name: "enter", ctrl: false });
+  expect(decodeKey({ name: "a", ctrl: false, sequence: "a" })).toEqual({ name: "a", ctrl: false });
+  expect(decodeKey({ name: "down", ctrl: false, sequence: "[B" })).toEqual({ name: "down", ctrl: false });
+});
+
+test("decodeKey: Kitty protocol Ctrl-combos decode to {name, ctrl}", () => {
+  // CSI <codepoint> ; <mods> u — mods 5 = Ctrl. 106='j', 107='k', 99='c'.
+  expect(decodeKey({ name: "undefined", ctrl: false, sequence: "[106;5u" })).toEqual({ name: "j", ctrl: true });
+  expect(decodeKey({ name: "undefined", ctrl: false, sequence: "[107;5u" })).toEqual({ name: "k", ctrl: true });
+  expect(decodeKey({ name: "undefined", ctrl: false, sequence: "[99;5u" })).toEqual({ name: "c", ctrl: true });
+});
+
+test("decodeKey: xterm modifyOtherKeys Ctrl-combos decode to {name, ctrl}", () => {
+  // CSI 27 ; <mods> ; <codepoint> ~
+  expect(decodeKey({ name: "undefined", ctrl: false, sequence: "[27;5;106~" })).toEqual({ name: "j", ctrl: true });
+  expect(decodeKey({ name: "undefined", ctrl: false, sequence: "[27;5;107~" })).toEqual({ name: "k", ctrl: true });
+});
+
+test("decodeKey: an unrecognized sequence falls back without throwing", () => {
+  expect(decodeKey({ name: "undefined", ctrl: false, sequence: "[200~" })).toEqual({ name: "undefined", ctrl: false });
+  expect(decodeKey({ ctrl: false, sequence: "" })).toEqual({ name: undefined, ctrl: false });
 });
