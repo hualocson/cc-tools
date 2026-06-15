@@ -786,14 +786,20 @@ function render(): void {
   const termRows = OUT.rows ?? 24;
   const f = footer();
   const bodyHeight = Math.max(1, termRows - 2 - f.length); // column header + blank + footer
-  const display = buildDisplay(visibleRows());
+  const vis = visibleRows();
+  // Filter mode shows a flat ranked list — re-ranking breaks buildDisplay's
+  // consecutive-session grouping, so skip headers entirely while searching.
+  const display =
+    state.mode === "filter"
+      ? vis.map((r) => ({ kind: "row" as const, row: r, grouped: false }))
+      : buildDisplay(vis);
   const cursorIdx = display.findIndex((d) => d.kind === "row" && d.row.paneId === state.cursorPane);
   const { scrollTop, visible } = viewport(display, cursorIdx, bodyHeight, state.scrollTop, SCROLLOFF);
   state.scrollTop = scrollTop;
   const stickied = visible.length > 0 && visible[0] !== display[scrollTop];
   const shown = visible.length - (stickied ? 1 : 0);
   const last = scrollTop + shown;
-  if (state.mode === "list" && f.length && (scrollTop > 0 || last < display.length)) {
+  if ((state.mode === "list" || state.mode === "filter") && f.length && (scrollTop > 0 || last < display.length)) {
     f[0] += ` · ${scrollIndicator(scrollTop + 1, last, display.length)} ${GLYPHS.scrollUp}${GLYPHS.scrollDown}`;
   }
   const spinner = SPIN_FRAMES[state.spin % SPIN_FRAMES.length];
