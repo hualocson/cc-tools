@@ -2,7 +2,7 @@
 // Creates throwaway tmux sessions (named cctest-*) and tears them down after.
 
 import { afterAll, expect, test } from "bun:test";
-import { capturePane, ccPaste, classifyState, formatElapsed, formatGitState, gitState, isClaudeCmd, isWaitingPrompt, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, tmux, claudePanes, selfPane, ambiguousSessionError, previewPopupArgs, transcriptDir, type GitState, type Pane } from "../src/claude-tmux.ts";
+import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isWaitingPrompt, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, tmux, claudePanes, selfPane, ambiguousSessionError, previewPopupArgs, transcriptDir, type GitState, type Pane } from "../src/claude-tmux.ts";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
@@ -129,6 +129,45 @@ test("classifyState: a static menu is waiting", () => {
 
 test("classifyState: generation outranks a menu", () => {
   expect(classifyState("x", "❯ 1. Yes\n(53s · esc to interrupt)").state).toBe("busy");
+});
+
+const BUSY_SCREEN = "doing things… (12s · esc to interrupt)";
+const IDLE_SCREEN = "> \n  ready";
+const MENU_SCREEN = "Do you want to proceed?\n❯ 1. Yes\n  2. No";
+
+test("reconcileState: no hook + first frame → unknown", () => {
+  expect(reconcileState(undefined, undefined, IDLE_SCREEN).state).toBe("unknown");
+});
+
+test("reconcileState: no hook → falls back to scrape classification", () => {
+  expect(reconcileState(undefined, IDLE_SCREEN, BUSY_SCREEN).state).toBe("busy"); // timer visible
+  expect(reconcileState(undefined, IDLE_SCREEN, IDLE_SCREEN).state).toBe("idle"); // settled
+});
+
+test("reconcileState: visible timer forces busy even when hook says waiting", () => {
+  const r = reconcileState("waiting", IDLE_SCREEN, BUSY_SCREEN);
+  expect(r.state).toBe("busy");
+  expect(r.timer).toBe("12s");
+});
+
+test("reconcileState: hook busy but settled screen downgrades to idle (missed Stop)", () => {
+  expect(reconcileState("busy", IDLE_SCREEN, IDLE_SCREEN).state).toBe("idle");
+});
+
+test("reconcileState: hook busy + moving screen stays busy", () => {
+  expect(reconcileState("busy", "frame-a", "frame-b").state).toBe("busy");
+});
+
+test("reconcileState: hook waiting is trusted with no visible menu", () => {
+  expect(reconcileState("waiting", IDLE_SCREEN, IDLE_SCREEN).state).toBe("waiting");
+});
+
+test("reconcileState: hook idle is trusted", () => {
+  expect(reconcileState("idle", IDLE_SCREEN, IDLE_SCREEN).state).toBe("idle");
+});
+
+test("reconcileState: hook present on first frame is trusted (not unknown)", () => {
+  expect(reconcileState("waiting", undefined, MENU_SCREEN).state).toBe("waiting");
 });
 
 test("isWaitingPrompt: numbered menu cursor is waiting", () => {

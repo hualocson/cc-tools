@@ -252,6 +252,42 @@ export function classifyState(prev: string, cur: string): { state: "busy" | "wai
 }
 
 /**
+ * Reconcile a pane's hook state (the source of truth) with live scraping. Used by
+ * the monitor when @claude_state is present; otherwise fall through to the pure
+ * scrape path. The hook is base truth, corrected for its two staleness gaps:
+ *   - a visible working line (timer / "esc to interrupt") → busy, even if the
+ *     hook still says waiting (no hook re-arms busy after a permission approval);
+ *   - hook says busy but the screen is settled (no timer, prev === cur) → idle
+ *     (a missed Stop from a crash / ctrl-c / clear).
+ * Otherwise the hook state is trusted (this is what fixes permission `waiting`).
+ * With no hook state: first frame → unknown, else classifyState(prev, cur).
+ * `prev` is the previous capture (undefined on first observation). Pure.
+ */
+export function reconcileState(
+  hookState: string | undefined,
+  prev: string | undefined,
+  cur: string,
+): { state: "busy" | "waiting" | "idle" | "unknown"; timer: string | null } {
+  const m = cur.match(/\(((?:[0-9]+h )?(?:[0-9]+m )?[0-9]+s) · /);
+  const timer = m ? m[1] : null;
+  const active = /esc to interrupt/.test(cur) || timer !== null;
+
+  if (!hookState) {
+    if (prev === undefined) return { state: "unknown", timer: null };
+    return classifyState(prev, cur);
+  }
+  if (active) return { state: "busy", timer }; // visible work wins over a stale hook
+  if (hookState === "busy") {
+    if (prev !== undefined && prev === cur) return { state: "idle", timer: null }; // missed Stop
+    return { state: "busy", timer };
+  }
+  if (hookState === "waiting") return { state: "waiting", timer };
+  if (hookState === "idle") return { state: "idle", timer };
+  // unrecognised hook value — fall back to scraping
+  return prev === undefined ? { state: "unknown", timer: null } : classifyState(prev, cur);
+}
+
+/**
  * The Claude Code transcript directory for a working directory. Claude encodes
  * the cwd into the project-dir name by replacing every "/" AND "." with "-"
  * (e.g. /Users/son/.worktrees/bp/712 → -Users-son--worktrees-bp-712). Pure.
