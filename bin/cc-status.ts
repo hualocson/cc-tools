@@ -44,6 +44,7 @@ export interface Row {
   prompt: string; // pending user prompt during the idle→busy gap; "" when none
   isSelf: boolean;
   label: string; // SESSION column text; gets a ⟨w<n>⟩ suffix when the session repeats
+  path: string; // pane cwd; searched by the / filter, otherwise display-agnostic
   git?: GitState | null; // worktree git status, set in refresh() from the cache; undefined/null = none
 }
 
@@ -524,6 +525,7 @@ export function buildRows(
         prompt: "", // ditto — the gap prompt, filled in refresh()
         isSelf: p.paneId === selfPaneId,
         label,
+        path: p.path,
       };
     })
     .sort(

@@ -41,6 +41,7 @@ const row = (over: Partial<Row> = {}): Row => ({
   prompt: "",
   isSelf: false,
   label: "bp#710",
+  path: "/work/bp",
   ...over,
 });
 
@@ -175,6 +176,13 @@ test("buildRows: identity is the pane id, self matched by pane", () => {
   const rows = buildRows(panes, cur, cur, "%2"); // selfPane id
   expect(rows.find((r) => r.paneId === "%2")!.isSelf).toBe(true);
   expect(rows.find((r) => r.paneId === "%1")!.isSelf).toBe(false);
+});
+
+test("buildRows: carries the pane cwd as path", () => {
+  const panes = [pane({ session: "a", paneId: "%1", path: "/home/me/work/bp" })];
+  const cur = new Map([["%1", "q"]]);
+  const rows = buildRows(panes, cur, cur, "");
+  expect(rows[0].path).toBe("/home/me/work/bp");
 });
 
 test("buildRows: duplicate sessions get a ⟨w⟩ label and sort by window", () => {
