@@ -7,6 +7,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
 import { buildRows, formatRow, idleTimerText, isFresh, stateText, trackIdle, type Row } from "../bin/cc-status.ts";
+import { mergeHooks } from "../scripts/install.ts";
 
 const S = `cctest-${process.pid}`;
 const created = new Set<string>();
@@ -687,4 +688,29 @@ test("cc-hook with no TMUX_PANE is a silent no-op (exit 0)", async () => {
     stderr: "ignore",
   });
   expect(await proc.exited).toBe(0);
+});
+
+test("mergeHooks adds the five cc-hook entries to empty settings", () => {
+  const { settings, added } = mergeHooks({}, "/home/u/bin/cc-hook");
+  expect(added.sort()).toEqual(["Notification", "PreToolUse", "SessionStart", "Stop", "UserPromptSubmit"]);
+  expect(settings.hooks.Stop[0].hooks[0].command).toBe("/home/u/bin/cc-hook idle");
+  expect(settings.hooks.UserPromptSubmit[0].hooks[0].command).toBe("/home/u/bin/cc-hook busy");
+  expect(settings.hooks.Notification[0].matcher).toBe("permission_prompt");
+});
+
+test("mergeHooks is idempotent — a second run adds nothing", () => {
+  const first = mergeHooks({}, "/home/u/bin/cc-hook");
+  const second = mergeHooks(first.settings, "/home/u/bin/cc-hook");
+  expect(second.added).toEqual([]);
+  expect(second.settings.hooks.Stop.length).toBe(1); // not duplicated
+});
+
+test("mergeHooks preserves an unrelated existing hook", () => {
+  const existing = {
+    hooks: { Stop: [{ matcher: "", hooks: [{ type: "command", command: "my-own-script" }] }] },
+  };
+  const { settings, added } = mergeHooks(existing, "/home/u/bin/cc-hook");
+  expect(settings.hooks.Stop.length).toBe(2); // user's entry + cc-hook entry
+  expect(settings.hooks.Stop.some((e: any) => e.hooks[0].command === "my-own-script")).toBe(true);
+  expect(added).toContain("Stop");
 });
