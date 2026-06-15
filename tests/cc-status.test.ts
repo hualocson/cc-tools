@@ -19,6 +19,15 @@ import {
   type Row,
 } from "../bin/cc-status.ts";
 import type { Pane } from "../src/claude-tmux.ts";
+import { GLYPHS } from "../src/glyphs.ts";
+
+// Code-point column of `needle` in `s`. The idle/fresh gutter glyphs are
+// supplementary-plane (surrogate pairs), so String.indexOf — which counts UTF-16
+// units — over-counts the lead; this counts code points (= display cells) instead.
+const col = (s: string, needle: string): number => {
+  const i = s.indexOf(needle);
+  return i < 0 ? -1 : [...s.slice(0, i)].length;
+};
 
 const row = (over: Partial<Row> = {}): Row => ({
   session: "bp#710",
@@ -38,8 +47,8 @@ const row = (over: Partial<Row> = {}): Row => ({
 test("formatRow: selected row is bold-cyan on both lines, marked", () => {
   const [l1, l2] = formatRow(row(), true, 80);
   expect(l1).toContain("\x1b[1;36m"); // bold + cyan
-  expect(l1).toContain("▸ ");
-  expect(l1).toContain("○"); // idle gutter glyph
+  expect(l1).toContain(`${GLYPHS.marker} `);
+  expect(l1).toContain(GLYPHS.state.idle); // idle gutter glyph
   expect(l1).toContain("bp#710");
   expect(l2).toContain("\x1b[1;36m"); // line 2 also cyan when selected
   expect(l1.endsWith("\x1b[0m")).toBe(true);
@@ -47,7 +56,7 @@ test("formatRow: selected row is bold-cyan on both lines, marked", () => {
 
 test("formatRow: a quiet idle row's line 1 carries no color codes", () => {
   const [l1] = formatRow(row(), false, 80);
-  expect(l1.startsWith("○ ")).toBe(true); // status gutter glyph, default color
+  expect(l1.startsWith(`${GLYPHS.state.idle} `)).toBe(true); // status gutter glyph, default color
   expect(l1).not.toContain("\x1b[");
 });
 
@@ -58,19 +67,21 @@ test("formatRow: line 2 is dim and holds the doing-line (or title fallback), no 
   expect(l2).not.toContain("2.1.170"); // VER no longer shown on line 2
   const p1 = l1.replace(/\x1b\[[0-9;]*m/g, "");
   const p2 = l2.replace(/\x1b\[[0-9;]*m/g, "");
-  expect(p2.indexOf("review")).toBe(p1.indexOf("bp#704")); // title aligns under the SESSION name
+  // code-point indices ([...str]): the idle gutter glyph is a surrogate pair, so
+  // String.indexOf (UTF-16 units) would over-count by one on the line-1 lead.
+  expect(col(p2, "review")).toBe(col(p1, "bp#704")); // title aligns under the SESSION name
 });
 
 test("formatRow: a busy row shows the elapsed timer on line 2 with the doing-line", () => {
   const [l1, l2] = formatRow(row({ state: "busy", timer: "53s" }), false, 80);
-  expect(l1).toContain("●"); // busy gutter glyph
+  expect(l1).toContain(GLYPHS.state.busy); // busy gutter glyph
   expect(l1).not.toContain("53s"); // elapsed no longer on line 1 (Variant C)
   expect(l2).toContain("53s"); // elapsed now pairs with the doing-line on line 2
 });
 
 test("formatRow: a busy row colors the gutter glyph blue, dims the metrics", () => {
   const [l1] = formatRow(row({ state: "busy", timer: "53s", git: { dirty: 1, ahead: 0, behind: 0 } }), false, 80);
-  expect(l1).toContain("\x1b[34m●"); // blue wraps the leading gutter glyph
+  expect(l1).toContain(`\x1b[34m${GLYPHS.state.busy}`); // blue wraps the leading gutter glyph
   expect(l1).toContain("\x1b[2m"); // git metrics cluster dimmed
   expect(l1).not.toContain("\x1b[1;36m"); // not selected
 });
@@ -107,7 +118,7 @@ test("renderFrame: marks the selected row and includes the others", () => {
     row({ session: "bp#710", paneId: "%2", label: "bp#710" }),
   ];
   const frame = renderFrame(buildDisplay(rows), "%2", 80, []);
-  expect(frame).toContain("▸ bp#710");
+  expect(frame).toContain(`${GLYPHS.marker} bp#710`);
   expect(frame).toContain("  alpha");
 });
 
@@ -194,8 +205,8 @@ test("formatHeader: carries the shared worktree git status", () => {
 test("formatRow grouped: child shows window index under the gutter, no session name", () => {
   const [l1] = formatRow(row({ windowIndex: "2", state: "busy", timer: "53s" }), false, 80, true);
   const plain = l1.replace(/\x1b\[[0-9;]*m/g, "");
-  expect(plain.startsWith("● busy")).toBe(true); // STATE column at the left edge
-  expect(plain.indexOf("w2")).toBe(14); // window id nested 1 tab (2 spaces) past the SESSION column
+  expect(plain.startsWith(`${GLYPHS.state.busy} busy`)).toBe(true); // STATE column at the left edge
+  expect(col(plain, "w2")).toBe(14); // window id nested 1 tab (2 spaces) past the SESSION column (code points: busy gutter glyph is a surrogate pair)
   expect(l1).toContain("53s");
   expect(l1).not.toContain("bp#710"); // the session name lives in the header
 });
@@ -204,29 +215,30 @@ test("formatRow grouped + selected: bold-cyan with the marker on the child", () 
   const [l1] = formatRow(row({ windowIndex: "1" }), true, 80, true);
   expect(l1).toContain("\x1b[1;36m");
   const plain = l1.replace(/\x1b\[[0-9;]*m/g, "");
-  expect(plain).toContain("▸"); // selection marker in the gutter
-  expect(plain.indexOf("w1")).toBe(14); // nested 1 tab past the SESSION column
+  expect(plain).toContain(GLYPHS.marker); // selection marker in the gutter
+  expect(col(plain, "w1")).toBe(14); // nested 1 tab past the SESSION column (code points: idle gutter glyph is a surrogate pair)
   expect(l1.endsWith("\x1b[0m")).toBe(true);
 });
 
 test("formatRow: the STATE column shows the '<symbol> <label>' text", () => {
   const busy = formatRow(row({ state: "busy" }), false, 80)[0].replace(/\x1b\[[0-9;]*m/g, "");
-  expect(busy.startsWith("● busy")).toBe(true);
+  expect(busy.startsWith(`${GLYPHS.state.busy} busy`)).toBe(true);
   const idle = formatRow(row({ state: "idle" }), false, 80)[0].replace(/\x1b\[[0-9;]*m/g, "");
-  expect(idle.startsWith("○ idle")).toBe(true);
+  expect(idle.startsWith(`${GLYPHS.state.idle} idle`)).toBe(true);
   const waiting = formatRow(row({ state: "waiting" }), false, 80)[0].replace(/\x1b\[[0-9;]*m/g, "");
-  expect(waiting.startsWith("◆ waiting")).toBe(true);
+  expect(waiting.startsWith(`${GLYPHS.state.waiting} waiting`)).toBe(true);
 });
 
 test("formatRow: the STATE label is fixed-width, so the SESSION label aligns", () => {
   const busy = formatRow(row({ state: "busy", label: "x" }), false, 80)[0].replace(/\x1b\[[0-9;]*m/g, "");
   const idle = formatRow(row({ state: "idle", label: "x" }), false, 80)[0].replace(/\x1b\[[0-9;]*m/g, "");
-  expect(busy.indexOf("x")).toBe(idle.indexOf("x")); // label starts at the same column regardless of state
+  // code-point columns: both gutter glyphs are supplementary-plane surrogate pairs.
+  expect(col(busy, "x")).toBe(col(idle, "x")); // label starts at the same column regardless of state
 });
 
 test("formatRow: a fresh-idle row aligns its SESSION column with a normal idle row", () => {
   // FRESH_GLYPH is a supplementary-plane surrogate pair (1 code point, 1 cell). fit
-  // pads by code points, so the SESSION column lands at the same place as a plain ○ row.
+  // pads by code points, so the SESSION column lands at the same place as a plain idle row.
   // Compare CODE-POINT indices ([...str]), not String.indexOf (which counts UTF-16 units).
   const fresh = [...formatRow(row({ state: "idle", fresh: true, label: "x" }), false, 80)[0].replace(/\x1b\[[0-9;]*m/g, "")];
   const idle = [...formatRow(row({ state: "idle", fresh: false, label: "x" }), false, 80)[0].replace(/\x1b\[[0-9;]*m/g, "")];
@@ -238,9 +250,10 @@ test("column alignment: flat row, group header, and 'SESSION' label share one co
   const header = formatHeader({ session: "bp#710", count: 2, busy: 0, waiting: 0 }, 80).replace(/\x1b\[[0-9;]*m/g, "");
   const cols = headerLine(80).replace(/\x1b\[[0-9;]*m/g, "");
   const nameCol = 12; // STATE_W (10) + 2-cell marker
-  expect(flat.indexOf("bp#704")).toBe(nameCol);
-  expect(header.indexOf("bp#710")).toBe(nameCol);
-  expect(cols.indexOf("SESSION")).toBe(nameCol);
+  // code-point columns: the flat row's idle gutter glyph is a surrogate pair.
+  expect(col(flat, "bp#704")).toBe(nameCol);
+  expect(col(header, "bp#710")).toBe(nameCol);
+  expect(col(cols, "SESSION")).toBe(nameCol);
   expect(cols.startsWith("STATE")).toBe(true); // STATE label heads column 1
 });
 
@@ -313,18 +326,19 @@ test("formatBranch: null/empty yields no token", () => {
   expect(formatBranch(undefined)).toBe("");
 });
 
-test("formatBranch: prefixes a plain branch with the ⎇ glyph", () => {
-  expect(formatBranch("main")).toBe("⎇ main");
+test("formatBranch: prefixes a plain branch with the branch glyph", () => {
+  expect(formatBranch("main")).toBe(`${GLYPHS.git.branch} main`);
 });
 
 test("formatBranch: shows the branch verbatim, prefix not stripped", () => {
-  expect(formatBranch("dev-chore-enhance-spec-721")).toBe("⎇ dev-chore-enhance-spec-721");
+  expect(formatBranch("dev-chore-enhance-spec-721")).toBe(`${GLYPHS.git.branch} dev-chore-enhance-spec-721`);
 });
 
 test("formatBranch: middle-truncates a branch past BRANCH_MAX_W (32)", () => {
+  const prefix = `${GLYPHS.git.branch} `;
   const out = formatBranch("feature-some-really-long-branch-name-that-overflows");
-  expect(out.startsWith("⎇ ")).toBe(true);
-  const name = out.slice(2);          // drop "⎇ "
+  expect(out.startsWith(prefix)).toBe(true);
+  const name = out.slice(prefix.length); // drop the "<glyph> " prefix
   expect([...name].length).toBe(32);  // capped
   expect(name).toContain("…");
 });
@@ -370,8 +384,8 @@ test("formatRow: flat row shows the key in the label and the branch in metrics",
   );
   const plain = l1.replace(/\x1b\[[0-9;]*m/g, "");
   expect(plain).toContain("bp#712");                        // key in the identity column
-  expect(plain).toContain("⎇ dev-chore-enhance-spec-721");  // branch verbatim in the metrics cluster
-  expect(plain.indexOf("bp#712")).toBeLessThan(plain.indexOf("⎇")); // label precedes metrics
+  expect(plain).toContain(`${GLYPHS.git.branch} dev-chore-enhance-spec-721`);  // branch verbatim in the metrics cluster
+  expect(plain.indexOf("bp#712")).toBeLessThan(plain.indexOf(GLYPHS.git.branch)); // label precedes metrics
 });
 
 test("formatHeader: header shows the key and the shared branch in the metrics", () => {
@@ -381,7 +395,7 @@ test("formatHeader: header shows the key and the shared branch in the metrics", 
     80,
   );
   expect(line).toContain("bp#712");
-  expect(line).toContain("⎇ dev-chore-enhance-spec-721"); // branch verbatim
+  expect(line).toContain(`${GLYPHS.git.branch} dev-chore-enhance-spec-721`); // branch verbatim
   expect(line).toContain("✎3 ↑2");            // git state still present
   expect(line).toContain("2 panes · 1 busy"); // tally still appended
 });
@@ -537,7 +551,7 @@ test("formatRow: git status sits in the right metrics cluster, after the gutter"
   const [l1, l2] = formatRow(row({ state: "busy", timer: "5s", git: { dirty: 3, ahead: 2, behind: 0 } }), false, 80);
   expect(l1).toContain("✎3 ↑2");
   const plain = l1.replace(/\x1b\[[0-9;]*m/g, "");
-  expect(plain.indexOf("●")).toBeLessThan(plain.indexOf("✎3")); // gutter glyph precedes git
+  expect(plain.indexOf(GLYPHS.state.busy)).toBeLessThan(plain.indexOf("✎3")); // gutter glyph precedes git
   expect(l1).not.toContain("5s"); // elapsed no longer on line 1 (Variant C)
   expect(l2).toContain("5s"); // elapsed pairs with the doing-line on line 2
 });
@@ -621,8 +635,10 @@ test("formatRow grouped: idle → still a single line", () => {
 test("formatRow grouped: action aligns under the prompt text (2-cell gutter, no spinner)", () => {
   const lines = formatRow(row({ state: "busy", doing: "Bash  run suite", prompt: "fix the bug" }), false, 80, true); // no spinner
   const p = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
-  const promptCol = p(lines[0]).indexOf("fix the bug");
-  const actionCol = p(lines[1]).indexOf("Bash  run suite");
+  // code-point columns: the busy gutter glyph is a surrogate pair, so String.indexOf
+  // (UTF-16 units) would put the prompt one unit right of the space-padded action line.
+  const promptCol = col(p(lines[0]), "fix the bug");
+  const actionCol = col(p(lines[1]), "Bash  run suite");
   expect(promptCol).toBeGreaterThan(0);
   expect(actionCol).toBe(promptCol); // action text sits directly under the prompt text
 });
@@ -633,7 +649,7 @@ test("formatRow grouped + selected: busy with prompt → both lines bold-cyan, m
   expect(lines[0]).toContain("\x1b[1;36m"); // bold cyan on the lead line
   expect(lines[1]).toContain("\x1b[1;36m"); // and on the continuation line
   const p0 = lines[0].replace(/\x1b\[[0-9;]*m/g, "");
-  expect(p0).toContain("▸ "); // selection marker on the lead line
+  expect(p0).toContain(`${GLYPHS.marker} `); // selection marker on the lead line
   expect(p0).toContain("w1"); // window tag retained
 });
 

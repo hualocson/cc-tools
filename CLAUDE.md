@@ -58,6 +58,17 @@ working here:
   array, so session names with `#`/`%`/spaces need no shell quoting. Pass stdin
   via `{ input }` (used for `load-buffer -` in `ccPaste`). Prefer adding a call
   here over spawning tmux ad hoc.
+- **Display icons live only in `src/glyphs.ts`** — the `GLYPHS` object is the one
+  source of truth for every icon the cc-* tools render (STATE column, git cluster,
+  selection marker, prompt glyph, spinner, scroll arrows). Never hard-code a glyph
+  literal in a tool, the library, or a test; import `GLYPHS` and reference it
+  (tests too, so an icon change is a one-line edit that the suite tracks). New or
+  changed icons MUST be picked from the **Nerd Font** cheat sheet
+  (<https://www.nerdfonts.com/cheat-sheet>) and written as a `\u{…}` escape with
+  the codepoint noted in a trailing comment — they only render with a Nerd Font.
+  Note: most Nerd Font glyphs are supplementary-plane (surrogate pairs), so column
+  math must count **code points** (`[...str]`), never `String.indexOf` /
+  `.length`, which count UTF-16 units and over-count the lead by one.
 
 ### tmux/TUI knowledge encoded in the library (don't relearn it)
 

@@ -21,6 +21,7 @@ import {
   tmux,
   transcriptDir,
 } from "../src/claude-tmux.ts";
+import { GLYPHS } from "../src/glyphs.ts";
 import { emitKeypressEvents } from "node:readline";
 import { join } from "node:path";
 
@@ -47,9 +48,9 @@ export interface Row {
 }
 
 const SESS_W = 38;
-const STATE_W = 10; // fixed left STATE column: "<symbol> <label>" (longest "● waiting" = 9) + gap
+const STATE_W = 10; // fixed left STATE column: "<symbol> <label>" (longest "<glyph> waiting" = 9 cells) + gap
 const NAME_COL = STATE_W + 2; // SESSION column start = STATE column + 2-cell selection marker
-const PROMPT_GLYPH = ""; // Nerd Font user/prompt glyph, shown before a gap prompt
+const PROMPT_GLYPH = GLYPHS.prompt; // Nerd Font user/prompt glyph, shown before a gap prompt
 
 // ─── idle-timer display tunables ────────────────────────────────────────────
 // Everything governing how an idle row's elapsed time is shown. All three here.
@@ -58,10 +59,11 @@ const IDLE_FRESH_WINDOW_MS = 5 * 60_000; // < this: row is "just finished" (gree
 const IDLE_COARSE_AFTER_MS = 10 * 60_000; // ≥ this: drop seconds from the elapsed (12m, not 12m 41s)
 const FRESH_COLOR = "\x1b[32m"; // green — STATE-column color for a freshly-idle ("just finished") row
 const BUSY_COLOR = "\x1b[34m"; // blue — STATE-column color for an actively-working row
-const FRESH_GLYPH = "\u{F04B2}"; // STATE glyph for a freshly-idle row (replaces ○; Nerd Font PUA U+F04B2)
+const FRESH_GLYPH = GLYPHS.state.fresh; // STATE glyph for a freshly-idle ("just finished") row
+const IDLE_GLYPH = GLYPHS.state.idle; // STATE glyph for a normal (settled) idle row
 const SCROLLOFF = 1; // viewport: keep this many context rows past the cursor before scrolling
 const GIT_REFRESH_MS = 10_000; // git status is swept at most this often, off the render path
-const SPIN_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]; // braille loading spinner
+const SPIN_FRAMES = GLYPHS.spinner; // braille loading spinner frames
 const SPIN_MS = 120; // spinner animation cadence (the 1s refresh tick is too slow to read as motion)
 
 /**
@@ -118,14 +120,14 @@ export function truncateMiddle(s: string, n: number): string {
 const BRANCH_MAX_W = 32; // cap so a long branch can't dominate the metrics cluster
 
 /**
- * The "⎇ <branch>" token for the dim metrics cluster, or "" when there is no
+ * The "<glyph> <branch>" token for the dim metrics cluster, or "" when there is no
  * branch (detached HEAD / non-git). The name is shown verbatim, middle-truncated
- * to BRANCH_MAX_W so a long branch can't dominate the line. The glyph is U+2387.
+ * to BRANCH_MAX_W so a long branch can't dominate the line. Glyph: GLYPHS.git.branch.
  * Pure; render only.
  */
 export function formatBranch(branch: string | null | undefined): string {
   if (!branch) return "";
-  return "⎇ " + truncateMiddle(branch, BRANCH_MAX_W);
+  return `${GLYPHS.git.branch} ` + truncateMiddle(branch, BRANCH_MAX_W);
 }
 
 /**
@@ -149,13 +151,13 @@ export function fitSessionLabel(label: string, width: number): string {
 export function stateText(s: Row["state"], timer: string | null, fresh = false): string {
   switch (s) {
     case "busy":
-      return `● busy${timer ? " " + timer : ""}`;
+      return `${GLYPHS.state.busy} busy${timer ? " " + timer : ""}`;
     case "waiting":
-      return "◆ waiting";
+      return `${GLYPHS.state.waiting} waiting`;
     case "unknown":
-      return "· …";
+      return `${GLYPHS.state.unknown} …`;
     default:
-      return `${fresh ? FRESH_GLYPH : "○"} idle${timer ? " " + timer : ""}`;
+      return `${fresh ? FRESH_GLYPH : IDLE_GLYPH} idle${timer ? " " + timer : ""}`;
   }
 }
 
@@ -181,8 +183,8 @@ export function formatHeader(
 }
 
 /**
- * The fixed-width left STATE column for a row: "<symbol> <label>" (e.g. "● busy",
- * "○ idle", "◆ waiting", "· …") padded to STATE_W so the SESSION labels align in a
+ * The fixed-width left STATE column for a row: "<symbol> <label>" (one symbol per
+ * state, all from GLYPHS.state) padded to STATE_W so the SESSION labels align in a
  * scannable vertical column. The timer is NOT folded in — it lives in the dim
  * metrics cluster — so this column's width stays stable across state changes. Color
  * is applied separately by styleRow1. Pure; render only.
@@ -227,8 +229,8 @@ function styleRow1(line: string, stateClr: string, stateW: number, metricsW: num
 /**
  * Render one session into 2–3 physical lines (returned in order; `itemHeight` must
  * agree). A FLAT (single-pane) session is line 1 = a colored fixed-width STATE column
- * ("<symbol> <label>", e.g. "● busy") + selection marker + SESSION label (left) + a
- * right-aligned dimmed metrics cluster (branch `⎇`, then git `✎↑↓`). The doing-lines
+ * ("<symbol> <label>", e.g. "<glyph> busy") + selection marker + SESSION label (left) + a
+ * right-aligned dimmed metrics cluster (branch glyph, then git `✎↑↓`). The doing-lines
  * follow, dim and indented to the SESSION column:
  *   - busy WITH a prompt → TWO lines: line 2 = `<glyph> <user prompt>` (+ elapsed
  *     flush-right), line 3 = `<spinner> <live agent action>`. So a scan reads "what it
@@ -256,7 +258,7 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   // tagged "w<n>"; git/branch live on the header, omitted here.
   if (grouped) {
     const lead = stateCell(r.state, r.fresh); // fixed-width STATE column at col 0
-    const marker = selected ? "▸ " : "  ";
+    const marker = selected ? `${GLYPHS.marker} ` : "  ";
     const nest = "  "; // 1 tab: nest the child under its session-group header
     const win = "w" + r.windowIndex + "  ";
     const elapsedCell = r.timer ? "  " + r.timer : "";
@@ -278,7 +280,7 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   }
 
   const lead = stateCell(r.state, r.fresh); // fixed-width STATE column at col 0
-  const marker = selected ? "▸ " : "  ";
+  const marker = selected ? `${GLYPHS.marker} ` : "  ";
   const branch = formatBranch(r.git?.branch);
   const git = r.git ? formatGitState(r.git) : "";
   // Variant C: elapsed moves OFF line 1 (only branch + git stay) and pairs with the
@@ -652,9 +654,10 @@ In the monitor:
   q / Ctrl-C   quit
 
 Detection matches cc-msg: a pane is "Claude" when pane_current_command looks like
-a version (e.g. 2.1.170). States: "● busy <elapsed>", "◆ waiting" (blocked on a
-prompt — needs you), "○ idle <elapsed>" (green "\u{F04B2} idle" while just-finished),
-and "· …" (just appeared, still classifying).`;
+a version (e.g. 2.1.170). States: "${GLYPHS.state.busy} busy <elapsed>", "${GLYPHS.state.waiting} waiting"
+(blocked on a prompt — needs you), "${GLYPHS.state.idle} idle <elapsed>" (green
+"${GLYPHS.state.fresh} idle" while just-finished), and "${GLYPHS.state.unknown} …" (just appeared,
+still classifying).`;
 
 function setup(): void {
   OUT.write("\x1b[?1049h"); // alternate screen
@@ -702,7 +705,7 @@ function footer(): string[] {
   }
   const busy = state.rows.filter((r) => r.state === "busy").length;
   const waiting = state.rows.filter((r) => r.state === "waiting").length;
-  const help = `${state.rows.length} sessions · ${busy} ● busy · ${waiting} ◆ waiting · ↑↓ move · ↵ go · m msg · q quit`;
+  const help = `${state.rows.length} sessions · ${busy} ${GLYPHS.state.busy} busy · ${waiting} ${GLYPHS.state.waiting} waiting · ↑↓ move · ↵ go · m msg · q quit`;
   return [state.flash || help];
 }
 
@@ -719,7 +722,7 @@ function render(): void {
   const shown = visible.length - (stickied ? 1 : 0);
   const last = scrollTop + shown;
   if (state.mode === "list" && f.length && (scrollTop > 0 || last < display.length)) {
-    f[0] += ` · ${scrollIndicator(scrollTop + 1, last, display.length)} ▲▼`;
+    f[0] += ` · ${scrollIndicator(scrollTop + 1, last, display.length)} ${GLYPHS.scrollUp}${GLYPHS.scrollDown}`;
   }
   const spinner = SPIN_FRAMES[state.spin % SPIN_FRAMES.length];
   OUT.write(renderFrame(visible, state.cursorPane, cols, f, spinner));

@@ -9,6 +9,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { readdir, stat } from "node:fs/promises";
+import { GLYPHS } from "./glyphs.ts";
 
 export interface Pane {
   session: string;
@@ -32,13 +33,13 @@ export interface GitState {
 
 /**
  * Compact "✎N ↑A ↓B" read-out, each field shown only when non-zero, "" when clean
- * and level with the base. The ✎ is U+270E, ↑ U+2191, ↓ U+2193. Pure.
+ * and level with the base. Glyphs live in GLYPHS.git (see src/glyphs.ts). Pure.
  */
 export function formatGitState(g: GitState): string {
   const parts: string[] = [];
-  if (g.dirty > 0) parts.push(`✎${g.dirty}`);
-  if (g.ahead > 0) parts.push(`↑${g.ahead}`);
-  if (g.behind > 0) parts.push(`↓${g.behind}`);
+  if (g.dirty > 0) parts.push(`${GLYPHS.git.dirty}${g.dirty}`);
+  if (g.ahead > 0) parts.push(`${GLYPHS.git.ahead}${g.ahead}`);
+  if (g.behind > 0) parts.push(`${GLYPHS.git.behind}${g.behind}`);
   return parts.join(" ");
 }
 

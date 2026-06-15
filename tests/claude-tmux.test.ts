@@ -7,6 +7,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
 import { buildRows, formatRow, idleTimerText, isFresh, stateText, trackIdle, type Row } from "../bin/cc-status.ts";
+import { GLYPHS } from "../src/glyphs.ts";
 import { mergeHooks } from "../scripts/install.ts";
 
 const S = `cctest-${process.pid}`;
@@ -244,11 +245,11 @@ test("ambiguousSessionError: lists panes when a session repeats", () => {
 });
 
 test("stateText: each state maps to its marker", () => {
-  expect(stateText("busy", "53s")).toBe("● busy 53s");
-  expect(stateText("busy", null)).toBe("● busy");
-  expect(stateText("waiting", null)).toBe("◆ waiting");
-  expect(stateText("idle", null)).toBe("○ idle");
-  expect(stateText("unknown", null)).toBe("· …");
+  expect(stateText("busy", "53s")).toBe(`${GLYPHS.state.busy} busy 53s`);
+  expect(stateText("busy", null)).toBe(`${GLYPHS.state.busy} busy`);
+  expect(stateText("waiting", null)).toBe(`${GLYPHS.state.waiting} waiting`);
+  expect(stateText("idle", null)).toBe(`${GLYPHS.state.idle} idle`);
+  expect(stateText("unknown", null)).toBe(`${GLYPHS.state.unknown} …`);
 });
 
 test("buildRows: a first-seen pane is the unknown placeholder", () => {
@@ -296,7 +297,7 @@ test("formatRow: a waiting row is bold yellow on line 1", () => {
     ver: "2.1.170", title: "t", doing: "", isSelf: false, label: "s",
   };
   const [l1] = formatRow(r, false, 80);
-  expect(l1).toContain("◆"); // waiting gutter glyph
+  expect(l1).toContain(GLYPHS.state.waiting); // waiting gutter glyph
   expect(l1).toContain("\x1b[1;33m"); // bold yellow on the glyph
 });
 
@@ -478,15 +479,15 @@ test("trackIdle still witnesses a busy→idle transition (green)", () => {
 });
 
 
-test("stateText: a fresh idle row swaps ○ for the fresh glyph", () => {
-  expect(stateText("idle", null, true)).toBe("\u{F04B2} idle");
-  expect(stateText("idle", "2m", true)).toBe("\u{F04B2} idle 2m");
-  expect(stateText("idle", null, false)).toBe("○ idle"); // not fresh → default circle
+test("stateText: a fresh idle row swaps the idle glyph for the fresh glyph", () => {
+  expect(stateText("idle", null, true)).toBe(`${GLYPHS.state.fresh} idle`);
+  expect(stateText("idle", "2m", true)).toBe(`${GLYPHS.state.fresh} idle 2m`);
+  expect(stateText("idle", null, false)).toBe(`${GLYPHS.state.idle} idle`); // not fresh → default idle glyph
 });
 
 test("stateText renders idle timer like busy, hidden when null", () => {
-  expect(stateText("idle", null)).toBe("○ idle");
-  expect(stateText("idle", "6m 41s")).toBe("○ idle 6m 41s");
+  expect(stateText("idle", null)).toBe(`${GLYPHS.state.idle} idle`);
+  expect(stateText("idle", "6m 41s")).toBe(`${GLYPHS.state.idle} idle 6m 41s`);
 });
 
 test("idleTimerText hides under the 10s threshold, shows at/above it", () => {
@@ -520,8 +521,8 @@ test("trackIdle: idle→busy→idle starts a fresh count on the return", () => {
 test("formatRow: a fresh idle row greens the gutter glyph, uses the fresh glyph", () => {
   const r: Row = { ...row("%1", "idle"), fresh: true, timer: null };
   const [l1] = formatRow(r, false, 80);
-  expect(l1).toContain("\x1b[32m\u{F04B2}"); // green wraps the fresh gutter glyph
-  expect(l1).not.toContain("○"); // fresh glyph replaces the plain circle
+  expect(l1).toContain(`\x1b[32m${GLYPHS.state.fresh}`); // green wraps the fresh gutter glyph
+  expect(l1).not.toContain(GLYPHS.state.idle); // fresh glyph replaces the normal idle glyph
   expect(l1).toContain("\x1b[0m");
   expect(l1).not.toContain("\x1b[1;36m"); // not selected
 });
