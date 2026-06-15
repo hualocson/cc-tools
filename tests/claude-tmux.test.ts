@@ -295,6 +295,26 @@ test("buildRows: a previously-seen menu pane is waiting", () => {
   expect(rows[0].state).toBe("waiting");
 });
 
+test("buildRows honours hookState over the scrape diff", () => {
+  const pane: Pane = {
+    session: "s", paneId: "%9", cmd: "2.1.170", title: "", path: "/tmp",
+    windowIndex: "0", hookState: "waiting", hookAt: null,
+  };
+  const prev = new Map([["%9", "same screen"]]);
+  const cur = new Map([["%9", "same screen"]]);
+  const rows = buildRows([pane], prev, cur, "");
+  expect(rows[0].state).toBe("waiting");
+});
+
+test("buildRows with no hookState keeps the unknown-first-frame placeholder", () => {
+  const pane: Pane = {
+    session: "s", paneId: "%9", cmd: "2.1.170", title: "", path: "/tmp",
+    windowIndex: "0", hookState: undefined, hookAt: null,
+  };
+  const rows = buildRows([pane], new Map(), new Map([["%9", "hi"]]), "");
+  expect(rows[0].state).toBe("unknown");
+});
+
 test("formatRow: a waiting row is bold yellow on line 1", () => {
   const r: Row = {
     session: "s", paneId: "%1", windowIndex: "1", state: "waiting", timer: null, fresh: false,

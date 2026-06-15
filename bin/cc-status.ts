@@ -6,7 +6,6 @@ import {
   capturePane,
   ccPaste,
   claudePanes,
-  classifyState,
   formatElapsed,
   formatGitState,
   gitState,
@@ -14,6 +13,7 @@ import {
   livePreview,
   newestTranscriptMtime,
   type Pane,
+  reconcileState,
   requireTmux,
   selfPane,
   tmux,
@@ -436,18 +436,8 @@ export function buildRows(
   return panes
     .map((p) => {
       const cur = curScreens.get(p.paneId) ?? "";
-      let state: Row["state"];
-      let timer: string | null;
-      if (!prevScreens.has(p.paneId)) {
-        // First observation: one frame isn't enough to classify — show a
-        // placeholder rather than committing to a guess that flips next frame.
-        state = "unknown";
-        timer = null;
-      } else {
-        const r = classifyState(prevScreens.get(p.paneId)!, cur);
-        state = r.state;
-        timer = r.timer;
-      }
+      const prev = prevScreens.get(p.paneId); // undefined on first observation
+      const { state, timer } = reconcileState(p.hookState, prev, cur);
       const label = (counts.get(p.session) ?? 0) > 1 ? `${p.session} ⟨w${p.windowIndex}⟩` : p.session;
       return {
         session: p.session,
