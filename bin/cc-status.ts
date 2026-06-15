@@ -16,6 +16,7 @@ import {
   reconcileState,
   requireTmux,
   selfPane,
+  selfSession,
   tmux,
 } from "../src/claude-tmux.ts";
 import { emitKeypressEvents } from "node:readline";
@@ -564,11 +565,17 @@ const OUT = process.stdout;
 const IN = process.stdin;
 let timer: ReturnType<typeof setInterval> | null = null;
 let restored = false;
+// Set by --popup when launched from the `prefix + u` tmux binding, where we run
+// as a nested client inside a display-popup. Changes how `g` (jump) behaves: it
+// must switch the *parent* client and detach ourselves, not switch the popup.
+let POPUP_MODE = false;
 
 const HELP = `cc-status — live monitor + control center for Claude tmux sessions.
 
   cc-status                 open the live monitor (refreshes every 1s)
   cc-status --interval <s>  refresh every <s> seconds instead
+  cc-status --popup         running inside the 'prefix + u' tmux popup; makes
+                            'g' jump the parent terminal and close the popup
 
 In the monitor:
   ↑/↓ or k/j   move the selection
@@ -744,6 +751,33 @@ function moveCursor(delta: number): void {
   state.cursorPane = state.rows[ni]?.paneId ?? state.cursorPane;
 }
 
+/**
+ * In --popup mode we run as a nested client inside a display-popup, so the
+ * "current" client is the popup itself. Find the real terminal to switch: the
+ * most-recently-active client NOT attached to our own (popup) session. Computed
+ * at jump time, not launch time, because the popup session persists across
+ * reattaches that may come from different terminals. Returns null if none found.
+ * (With two real terminals attached, the most recently active one wins.)
+ */
+async function parentClient(): Promise<string | null> {
+  const self = await selfSession();
+  const { stdout, code } = await tmux([
+    "list-clients",
+    "-F",
+    "#{client_name}\t#{session_name}\t#{client_activity}",
+  ]);
+  if (code !== 0) return null;
+  let best: { name: string; activity: number } | null = null;
+  for (const line of stdout.split("\n")) {
+    if (!line) continue;
+    const [name, session, activity] = line.split("\t");
+    if (session === self) continue; // skip the popup client(s) on our own session
+    const a = Number(activity) || 0;
+    if (!best || a > best.activity) best = { name, activity: a };
+  }
+  return best?.name ?? null;
+}
+
 async function jump(): Promise<void> {
   const row = state.rows.find((r) => r.paneId === state.cursorPane);
   if (!row) return;
@@ -754,6 +788,18 @@ async function jump(): Promise<void> {
   }
   await tmux(["select-window", "-t", row.paneId]);
   await tmux(["select-pane", "-t", row.paneId]);
+  if (POPUP_MODE) {
+    const parent = await parentClient();
+    if (parent) {
+      // Move the real terminal, then detach ourselves to close the popup. The
+      // detach leaves this cc-status process running in its session, so the
+      // monitor stays live and `prefix + u` reopens it instantly.
+      await tmux(["switch-client", "-c", parent, "-t", row.session]);
+      await tmux(["detach-client"]);
+      return;
+    }
+    // No parent client found (unexpected) — fall through to the default below.
+  }
   await tmux(["switch-client", "-t", row.session]);
 }
 
@@ -889,6 +935,8 @@ function parseArgs(): void {
       const v = a[++i];
       if (!v || !/^[0-9]+$/.test(v)) die("--interval needs a whole number of seconds");
       state.intervalMs = Number(v) * 1000;
+    } else if (a[i] === "--popup") {
+      POPUP_MODE = true;
     } else {
       die(`unknown argument "${a[i]}" (try: cc-status help)`);
     }
