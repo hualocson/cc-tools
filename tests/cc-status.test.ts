@@ -15,6 +15,7 @@ import {
   formatBranch,
   fitSessionLabel,
   viewport,
+  fuzzyScore,
   type DisplayLine,
   type Row,
 } from "../bin/cc-status.ts";
@@ -678,4 +679,30 @@ test("formatRow: action aligns under the prompt text on a flat busy row (no-spin
   const promptCol = p(lines[1]).indexOf("fix the bug");
   const actionCol = p(lines[2]).indexOf("Bash  run suite");
   expect(actionCol).toBe(promptCol); // action under prompt on the flat 3-line layout
+});
+
+// ─────────────────────────────── fuzzyScore ───────────────────────────────
+
+test("fuzzyScore: a subsequence match returns a number", () => {
+  expect(typeof fuzzyScore("bp", "bp#704")).toBe("number");
+  expect(typeof fuzzyScore("b74", "bp#704")).toBe("number");
+});
+
+test("fuzzyScore: a non-subsequence returns null", () => {
+  expect(fuzzyScore("zz", "bp#704")).toBeNull();
+  expect(fuzzyScore("704x", "bp#704")).toBeNull();
+});
+
+test("fuzzyScore: empty query is permissive (score 0)", () => {
+  expect(fuzzyScore("", "anything")).toBe(0);
+});
+
+test("fuzzyScore: case-insensitive", () => {
+  expect(fuzzyScore("BP", "bp#704")).not.toBeNull();
+});
+
+test("fuzzyScore: contiguous/boundary match outscores a scattered one", () => {
+  const tight = fuzzyScore("bp", "bp#704")!; // b@0 boundary, p@1 contiguous
+  const loose = fuzzyScore("bp", "backup-please")!; // b@0, p far away
+  expect(tight).toBeGreaterThan(loose);
 });

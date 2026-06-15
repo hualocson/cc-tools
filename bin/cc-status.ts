@@ -613,6 +613,44 @@ export function isFresh(since: number, now: number): boolean {
   return ms >= 0 && ms < IDLE_FRESH_WINDOW_MS;
 }
 
+/** True when position `i` in lowercased `t` starts a "word": index 0, after a
+ * separator (#-/_ space or dot), or across a digit↔letter transition. */
+function isBoundary(t: string, i: number): boolean {
+  if (i === 0) return true;
+  const prev = t[i - 1];
+  const cur = t[i];
+  if ("#-/_. ".includes(prev)) return true;
+  const prevDigit = prev >= "0" && prev <= "9";
+  const curDigit = cur >= "0" && cur <= "9";
+  return prevDigit !== curDigit;
+}
+
+/**
+ * Case-insensitive fuzzy (subsequence) match score. Returns null when `query` is
+ * not a subsequence of `text`; otherwise a number where higher = a better match.
+ * Greedy left-to-right; rewards contiguous runs, word-boundary hits, and earlier
+ * positions. An empty query scores 0 (matches everything). Pure.
+ */
+export function fuzzyScore(query: string, text: string): number | null {
+  if (query === "") return 0;
+  const q = query.toLowerCase();
+  const t = text.toLowerCase();
+  let qi = 0;
+  let score = 0;
+  let prev = -2; // index in t of the previously matched char
+  for (let ti = 0; ti < t.length && qi < q.length; ti++) {
+    if (t[ti] !== q[qi]) continue;
+    let bonus = 1;
+    if (ti === prev + 1) bonus += 3; // contiguous run
+    if (isBoundary(t, ti)) bonus += 2; // start of a word
+    bonus += Math.max(0, 3 - ti * 0.1); // earlier is slightly better
+    score += bonus;
+    prev = ti;
+    qi++;
+  }
+  return qi === q.length ? score : null;
+}
+
 // ───────────────────────── interactive loop (untested) ─────────────────────────
 
 type Mode = "list" | "compose" | "confirm";
