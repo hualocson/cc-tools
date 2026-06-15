@@ -29,6 +29,7 @@ const row = (over: Partial<Row> = {}): Row => ({
   ver: "2.1.170",
   title: "review",
   doing: "",
+  prompt: "",
   isSelf: false,
   label: "bp#710",
   ...over,
@@ -554,4 +555,25 @@ test("formatRow: a fresh idle row with git greens the STATE column, not git", ()
   const greened = l1.slice(l1.indexOf("\x1b[32m"), l1.indexOf("\x1b[0m"));
   expect(greened).toContain("idle"); // the whole "<glyph> idle" label is greened, not just the glyph
   expect(l1).toContain("✎1"); // git rendered (dimmed), not greened
+});
+
+test("formatRow: a pending prompt shows the glyph+prompt, overriding doing", () => {
+  const [, l2] = formatRow(row({ doing: "Edit  /x/a.ts", prompt: "refactor the idle clock" }), false, 80);
+  const plain = l2.replace(/\x1b\[[0-9;]*m/g, "");
+  expect(plain).toContain(" refactor the idle clock"); // U+EDC5 glyph + prompt
+  expect(plain).not.toContain("Edit  /x/a.ts"); // the prompt overrides the stale action
+});
+
+test("formatRow: no prompt → falls back to doing/title (unchanged)", () => {
+  const [, l2] = formatRow(row({ doing: "Edit  /x/a.ts", prompt: "" }), false, 80);
+  const plain = l2.replace(/\x1b\[[0-9;]*m/g, "");
+  expect(plain).toContain("Edit  /x/a.ts");
+  expect(plain).not.toContain(""); // the U+EDC5 prompt glyph must be absent
+});
+
+test("formatRow grouped: a pending prompt shows the glyph+prompt over doing", () => {
+  const [l1] = formatRow(row({ doing: "Edit  /x/a.ts", prompt: "refactor the idle clock" }), false, 80, true);
+  const plain = l1.replace(/\x1b\[[0-9;]*m/g, "");
+  expect(plain).toContain(" refactor the idle clock"); // U+EDC5 glyph + prompt
+  expect(plain).not.toContain("Edit  /x/a.ts"); // prompt overrides the stale action
 });

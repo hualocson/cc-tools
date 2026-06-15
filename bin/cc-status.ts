@@ -40,6 +40,7 @@ export interface Row {
   ver: string;
   title: string;
   doing: string; // transcript-derived action line; falls back to title when ""
+  prompt: string; // pending user prompt during the idle→busy gap; "" when none
   isSelf: boolean;
   label: string; // SESSION column text; gets a ⟨w<n>⟩ suffix when the session repeats
   git?: GitState | null; // worktree git status, set in refresh() from the cache; undefined/null = none
@@ -48,6 +49,7 @@ export interface Row {
 const SESS_W = 38;
 const STATE_W = 10; // fixed left STATE column: "<symbol> <label>" (longest "● waiting" = 9) + gap
 const NAME_COL = STATE_W + 2; // SESSION column start = STATE column + 2-cell selection marker
+const PROMPT_GLYPH = ""; // Nerd Font user/prompt glyph, shown before a gap prompt
 
 // ─── idle-timer display tunables ────────────────────────────────────────────
 // Everything governing how an idle row's elapsed time is shown. All three here.
@@ -243,6 +245,10 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   const spin = r.state === "busy" && spinner ? spinner + " " : "";
   const spinW = [...spin].length;
 
+  // During the idle→busy gap the transcript carries the just-sent user prompt;
+  // show it (glyphed) over the stale prior action until the agent's first move.
+  const action = r.prompt ? `${PROMPT_GLYPH} ${r.prompt}` : "";
+
   // A grouped child renders as ONE line: STATE column + a 1-tab (2-space) nest +
   // window tag + the doing-line (transcript action, falling back to title), with its
   // own elapsed flush-right and dimmed. The nest indents the child one tab past the
@@ -256,7 +262,7 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
     const elapsedCell = r.timer ? "  " + r.timer : "";
     const elapsedW = [...elapsedCell].length;
     const budget = Math.max(1, cols - STATE_W - [...marker].length - nest.length - [...win].length - spinW - elapsedW);
-    const doing = fit(((r.doing || r.title) || "—") + you, budget);
+    const doing = fit(((action || r.doing || r.title) || "—") + you, budget);
     const plain = truncate(lead + marker + nest + win + spin + doing + elapsedCell, cols);
     if (selected) return [`\x1b[1;36m${plain}\x1b[0m`, ""];
     return [styleRow1(plain, stateColor(r.state, r.fresh), STATE_W, elapsedW), ""];
@@ -280,7 +286,7 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   const elapsedCell = r.timer ? "  " + r.timer : "";
   const elapsedW = [...elapsedCell].length;
   const doingBudget = Math.max(0, cols - NAME_COL - spinW - elapsedW);
-  const l2plain = truncate(" ".repeat(NAME_COL) + spin + fit((r.doing || r.title) + you, doingBudget) + elapsedCell, cols);
+  const l2plain = truncate(" ".repeat(NAME_COL) + spin + fit((action || r.doing || r.title) + you, doingBudget) + elapsedCell, cols);
 
   if (selected) return [`\x1b[1;36m${l1plain}\x1b[0m`, `\x1b[1;36m${l2plain}\x1b[0m`];
   const l2 = `\x1b[2m${l2plain}\x1b[0m`;
@@ -486,6 +492,7 @@ export function buildRows(
         ver: p.cmd,
         title: p.title,
         doing: "", // filled in refresh() from parseTranscriptTail; buildRows stays pure
+        prompt: "", // ditto — the gap prompt, filled in refresh()
         isSelf: p.paneId === selfPaneId,
         label,
       };
@@ -750,7 +757,9 @@ async function refresh(): Promise<void> {
           tpath = newest ? join(dir, newest.name) : undefined;
         }
       }
-      r.doing = tpath ? (await parseTranscriptTail(tpath)).doing : "";
+      const info = tpath ? await parseTranscriptTail(tpath) : null;
+      r.doing = info ? info.doing : "";
+      r.prompt = info ? info.prompt : "";
     }),
   );
 
