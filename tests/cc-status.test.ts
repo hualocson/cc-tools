@@ -16,6 +16,7 @@ import {
   fitSessionLabel,
   viewport,
   fuzzyScore,
+  filterRows,
   type DisplayLine,
   type Row,
 } from "../bin/cc-status.ts";
@@ -705,4 +706,29 @@ test("fuzzyScore: contiguous/boundary match outscores a scattered one", () => {
   const tight = fuzzyScore("bp", "bp#704")!; // b@0 boundary, p@1 contiguous
   const loose = fuzzyScore("bp", "backup-please")!; // b@0, p far away
   expect(tight).toBeGreaterThan(loose);
+});
+
+test("filterRows: empty query returns rows unchanged, original order", () => {
+  const rows = [row({ paneId: "%1" }), row({ paneId: "%2" })];
+  expect(filterRows(rows, "").map((r) => r.paneId)).toEqual(["%1", "%2"]);
+  expect(filterRows(rows, "   ").map((r) => r.paneId)).toEqual(["%1", "%2"]);
+});
+
+test("filterRows: matches across label, session, branch, path", () => {
+  const byBranch = row({ paneId: "%b", label: "x", session: "x", path: "/x",
+    git: { branch: "feature-login", dirty: 0, ahead: 0, behind: 0 } });
+  const byPath = row({ paneId: "%p", label: "y", session: "y", path: "/home/me/payments" });
+  const rows = [byBranch, byPath];
+  expect(filterRows(rows, "login").map((r) => r.paneId)).toEqual(["%b"]);
+  expect(filterRows(rows, "paym").map((r) => r.paneId)).toEqual(["%p"]);
+});
+
+test("filterRows: a non-matching query returns []", () => {
+  expect(filterRows([row({ label: "bp", session: "bp", path: "/bp" })], "zzz")).toEqual([]);
+});
+
+test("filterRows: ranks the better match first", () => {
+  const tight = row({ paneId: "%t", label: "bp#704", session: "bp#704", path: "/bp" });
+  const loose = row({ paneId: "%l", label: "backup-please", session: "backup-please", path: "/x" });
+  expect(filterRows([loose, tight], "bp").map((r) => r.paneId)).toEqual(["%t", "%l"]);
 });

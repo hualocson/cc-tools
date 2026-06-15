@@ -651,6 +651,28 @@ export function fuzzyScore(query: string, text: string): number | null {
   return qi === q.length ? score : null;
 }
 
+/**
+ * Filter + rank rows for the `/` search. An empty/whitespace query returns the
+ * input unchanged (preserves grouping order). Otherwise each row is scored by the
+ * BEST fuzzyScore across its label, session, branch, and path; non-matches drop;
+ * survivors sort by score descending (stable — ties keep input order). Pure.
+ */
+export function filterRows(rows: Row[], query: string): Row[] {
+  if (query.trim() === "") return rows;
+  const scored: { row: Row; score: number }[] = [];
+  for (const r of rows) {
+    const fields = [r.label, r.session, r.git?.branch ?? "", r.path];
+    let best: number | null = null;
+    for (const f of fields) {
+      const s = fuzzyScore(query, f);
+      if (s !== null && (best === null || s > best)) best = s;
+    }
+    if (best !== null) scored.push({ row: r, score: best });
+  }
+  scored.sort((a, b) => b.score - a.score);
+  return scored.map((s) => s.row);
+}
+
 // ───────────────────────── interactive loop (untested) ─────────────────────────
 
 type Mode = "list" | "compose" | "confirm";
