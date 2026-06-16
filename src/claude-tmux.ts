@@ -675,7 +675,7 @@ async function readTranscriptTail(path: string): Promise<TailInfo> {
     const s = await stat(path);
     st = { mtimeMs: s.mtimeMs, size: s.size };
   } catch {
-    return { doing: "", prompt: "", mode: null, turns: 0, errors: 0 };
+    return { doing: "", prompt: "", mode: null, turns: 0, errors: 0, ctxTokens: 0, model: null };
   }
   let entry = tailCache.get(path);
   if (entry && entry.mtime === st.mtimeMs && entry.size === st.size) {

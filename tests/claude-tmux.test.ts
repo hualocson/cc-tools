@@ -1046,7 +1046,7 @@ test("parseTranscriptTail: extracts doing, mtime-gates, reads only the delta", a
 
 test("parseTranscriptTail: missing file → empty TailInfo", async () => {
   const info = await parseTranscriptTail(join(tmpdir(), "nope-" + process.pid, "x.jsonl"));
-  expect(info).toEqual({ doing: "", prompt: "", mode: null, turns: 0, errors: 0 });
+  expect(info).toEqual({ doing: "", prompt: "", mode: null, turns: 0, errors: 0, ctxTokens: 0, model: null });
 });
 
 test("parseTranscriptTail: shrunk file resets and re-parses from top", async () => {
