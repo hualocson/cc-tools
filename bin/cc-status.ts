@@ -17,6 +17,7 @@ import {
   prState,
   repoSlug,
   type PrState,
+  type CiState,
   newestJsonl,
   newestTranscriptMtime,
   parseTranscriptTail,
@@ -182,6 +183,16 @@ function ctxColor(band: CtxBand): string {
   }
 }
 
+/** ANSI color for a PR's CI state; "" for "none" (stays dim, no override). Pure. */
+function ciColor(ci: CiState): string {
+  switch (ci) {
+    case "pass": return "\x1b[32m"; // green
+    case "fail": return "\x1b[31m"; // red
+    case "pending": return "\x1b[33m"; // yellow
+    default: return ""; // none → no override
+  }
+}
+
 const FRESH_GLYPH = GLYPHS.state.fresh; // STATE glyph for a freshly-idle ("just finished") row
 const IDLE_GLYPH = GLYPHS.state.idle; // STATE glyph for a normal (settled) idle row
 const SCROLLOFF = 1; // viewport: keep this many context rows past the cursor before scrolling
@@ -293,12 +304,13 @@ export function stateText(s: Row["state"], timer: string | null, fresh = false):
  * column to its left is left blank — a group has no single state). Pure.
  */
 export function formatHeader(
-  h: { session: string; count: number; busy: number; waiting: number; git?: GitState | null },
+  h: { session: string; count: number; busy: number; waiting: number; git?: GitState | null; pr?: PrState | null },
   cols: number,
 ): string {
   const branch = formatBranch(h.git?.branch);
   const git = h.git ? formatGitState(h.git) : "";
-  const meta = [branch, git].filter(Boolean).join("  ");
+  const pr = formatPrState(h.pr ?? null);
+  const meta = [branch, git, pr].filter(Boolean).join("  ");
   const states = [h.busy ? `${h.busy} busy` : "", h.waiting ? `${h.waiting} waiting` : ""].filter(Boolean).join(", ");
   const tally = `${h.count} panes${states ? " · " + states : ""}`;
   const name = fitSessionLabel(h.session, SESS_W).trimEnd();
@@ -339,7 +351,10 @@ function stateColor(s: Row["state"], fresh = false): string {
  * the last `metricsW` code points. The optional `ctx` param paints a mid-line segment
  * in a single code-point walk so escapes never corrupt the slice math. The three
  * ranges (STATE head, ctx slot, metrics tail) are caller-guaranteed disjoint, which
- * is what lets their open/close escape pairs nest safely in one pass. Pure.
+ * is what lets their open/close escape pairs nest safely in one pass; the optional
+ * `pr` segment is a nested override at the tail end (its color clears the surrounding
+ * dim and its trailing reset harmlessly also ends the dim, since it is the last tail
+ * element). Pure.
  */
 function styleRow1(
   line: string,
@@ -347,6 +362,7 @@ function styleRow1(
   stateW: number,
   metricsW: number,
   ctx?: { start: number; width: number; ansi: string },
+  pr?: { start: number; width: number; ansi: string },
 ): string {
   const a = [...line];
   if (a.length === 0) return line;
@@ -355,14 +371,17 @@ function styleRow1(
   const tailStart = hasTail ? n - metricsW : n;
   const headW = stateClr ? Math.min(stateW, tailStart) : 0; // STATE-colored prefix
   const paintCtx = !!(ctx && ctx.ansi && ctx.width > 0 && ctx.start >= 0 && ctx.start + ctx.width <= n);
+  const paintPr = !!(pr && pr.ansi && pr.width > 0 && pr.start >= 0 && pr.start + pr.width <= n);
   let out = "";
   for (let i = 0; i < n; i++) {
     if (headW > 0 && i === 0) out += stateClr;
     if (paintCtx && i === ctx!.start) out += ctx!.ansi;
     if (hasTail && i === tailStart) out += "\x1b[2m";
+    if (paintPr && i === pr!.start) out += pr!.ansi;
     out += a[i];
     if (headW > 0 && i === headW - 1) out += "\x1b[0m";
     if (paintCtx && i === ctx!.start + ctx!.width - 1) out += "\x1b[0m";
+    if (paintPr && i === pr!.start + pr!.width - 1) out += "\x1b[0m";
   }
   if (hasTail) out += "\x1b[0m";
   return out;
@@ -460,7 +479,11 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   // first doing-line so "doing X · for 1m12s" reads together.
   const metrics = [branch, git].filter(Boolean).join("  ");
   const metricsCell = metrics ? "  " + metrics : ""; // 2-space min gap from the label
-  const metricsW = [...metricsCell].length;
+  const prText = formatPrState(r.pr ?? null);
+  const prCell = prText ? (metricsCell ? " " + prText : "  " + prText) : "";
+  const prW = [...prCell].length;
+  const tailCell = metricsCell + prCell; // the whole dim tail (git cluster + PR fragment)
+  const metricsW = [...tailCell].length;
   // Context-usage slot hugs the session name on the LEFT: "<name>  <pct>", always
   // reserved (blank when unknown). The name is its natural width (not padded to fill
   // the row), so the % sits right beside it; trailing space then flush-rights the
@@ -471,16 +494,21 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   const labelText = r.ephemeral ? `${GLYPHS.ephemeral} ${r.label}` : r.label;
   const name = fitSessionLabel(labelText, nameBudget).trimEnd(); // natural width (truncated only if huge)
   const left = lead + marker + name + CTX_GAP + formatCtxSlot(r.ctxPct);
-  const l1plain = truncate(fit(left, Math.max(0, cols - metricsW)) + metricsCell, cols);
+  const l1plain = truncate(fit(left, Math.max(0, cols - metricsW)) + tailCell, cols);
   const ctxStart = STATE_W + markerW + [...name].length + CTX_GAP.length; // start of the 4-cell slot
   const ctxAnsi = r.ctxPct == null ? "" : ctxColor(r.ctxBand);
+  // PR fragment is the last prW code points of the dim tail; overpaint it with its
+  // CI color (leading reset clears the surrounding dim). Skipped for "none" (dim).
+  const nLine = [...l1plain].length;
+  const ciClr = r.pr ? ciColor(r.pr.ci) : "";
+  const prPaint = prW > 0 && ciClr ? { start: nLine - prW, width: prW, ansi: "\x1b[0m" + ciClr } : undefined;
   // Always style line 1 with its state/ctx colors; selection adds the background
   // stripe on top so those foreground colors survive under the cursor.
   const l1styled = styleRow1(l1plain, stateColor(r.state, r.fresh), STATE_W, metricsW, {
     start: ctxStart,
     width: CTX_SLOT_W,
     ansi: ctxAnsi,
-  });
+  }, prPaint);
   const l1 = selected ? highlightRow(l1styled) : l1styled;
 
   const elapsedCell = r.timer ? "  " + r.timer : "";

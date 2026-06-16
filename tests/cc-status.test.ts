@@ -960,3 +960,42 @@ describe("ephemeral spawn marker", () => {
     expect(l1).toContain("w2");
   });
 });
+
+// ─── PR/CI fragment rendering ────────────────────────────────────────────────
+
+const stripAnsi = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
+
+test("formatRow: flat row shows the PR fragment after the git cluster", () => {
+  const r = flatRow({
+    state: "idle",
+    git: { branch: "feat/x", dirty: 0, ahead: 2, behind: 0, hasUpstream: true, originUrl: "git@github.com:o/r.git" },
+    pr: { number: 704, ci: "pass" },
+  });
+  const lines = formatRow(r, false, 120);
+  expect(stripAnsi(lines[0])).toContain(`${GLYPHS.ci.pass}#704`);
+  expect(stripAnsi(lines[0])).toContain("↑2");
+});
+
+test("formatRow: no PR → no fragment", () => {
+  const r = flatRow({ state: "idle", git: { branch: "x", dirty: 1, ahead: 0, behind: 0, hasUpstream: false, originUrl: null }, pr: null });
+  const lines = formatRow(r, false, 120);
+  // label is "demo" (no #), git has no #, so no # should appear at all
+  expect(stripAnsi(lines[0])).not.toContain("#");
+});
+
+test("formatRow: failing PR fragment is colored red", () => {
+  const r = flatRow({ state: "idle", git: { branch: "x", dirty: 0, ahead: 0, behind: 0, hasUpstream: true, originUrl: "git@github.com:o/r.git" }, pr: { number: 5, ci: "fail" } });
+  const line = formatRow(r, false, 120)[0];
+  expect(line).toContain("\x1b[31m");
+  expect(stripAnsi(line)).toContain(`${GLYPHS.ci.fail}#5`);
+});
+
+test("formatHeader: shows the PR fragment (uncolored glyph) in the meta cluster", () => {
+  const line = formatHeader(
+    { session: "bp#710", count: 3, busy: 1, waiting: 0,
+      git: { branch: "feat/x", dirty: 3, ahead: 2, behind: 0, hasUpstream: true, originUrl: "git@github.com:o/r.git" },
+      pr: { number: 710, ci: "pending" } },
+    120,
+  );
+  expect(stripAnsi(line)).toContain(`${GLYPHS.ci.pending}#710`);
+});
