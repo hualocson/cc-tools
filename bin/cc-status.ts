@@ -1126,6 +1126,25 @@ async function parentClient(): Promise<string | null> {
   return best?.name ?? null;
 }
 
+/**
+ * Switch the controlling client to `session`'s current window. In --popup mode we
+ * run as a nested client inside a display-popup, so move the PARENT client to the
+ * session and detach ourselves (closing the popup, leaving the monitor alive for
+ * `prefix + u`). Inline, just switch this client.
+ */
+async function switchToSession(session: string): Promise<void> {
+  if (POPUP_MODE) {
+    const parent = await parentClient();
+    if (parent) {
+      await tmux(["switch-client", "-c", parent, "-t", session]);
+      await tmux(["detach-client"]);
+      return;
+    }
+    // No parent client found (unexpected) — fall through to the default below.
+  }
+  await tmux(["switch-client", "-t", session]);
+}
+
 async function jump(): Promise<void> {
   const row = state.rows.find((r) => r.paneId === state.cursorPane);
   if (!row) return;
@@ -1136,19 +1155,7 @@ async function jump(): Promise<void> {
   }
   await tmux(["select-window", "-t", row.paneId]);
   await tmux(["select-pane", "-t", row.paneId]);
-  if (POPUP_MODE) {
-    const parent = await parentClient();
-    if (parent) {
-      // Move the real terminal, then detach ourselves to close the popup. The
-      // detach leaves this cc-status process running in its session, so the
-      // monitor stays live and `prefix + u` reopens it instantly.
-      await tmux(["switch-client", "-c", parent, "-t", row.session]);
-      await tmux(["detach-client"]);
-      return;
-    }
-    // No parent client found (unexpected) — fall through to the default below.
-  }
-  await tmux(["switch-client", "-t", row.session]);
+  await switchToSession(row.session);
 }
 
 async function send(): Promise<void> {
