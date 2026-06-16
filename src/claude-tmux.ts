@@ -79,6 +79,18 @@ export function collapseRollup(checks: RollupNode[]): CiState {
   return "pass";
 }
 
+/**
+ * Extract the "owner/repo" slug from a github.com remote URL (scp-style ssh,
+ * ssh://, or https, with or without a trailing ".git"/"/"). Returns null for a
+ * non-github.com remote or a null/empty URL — so a non-GitHub worktree renders no
+ * PR. Pure.
+ */
+export function repoSlug(url: string | null): string | null {
+  if (!url) return null;
+  const m = url.match(/github\.com[:/]([^/]+)\/(.+?)(?:\.git)?\/?$/);
+  return m ? `${m[1]}/${m[2]}` : null;
+}
+
 /** Display color band for a context-usage %, by the design's graduated thresholds. */
 export type CtxBand = "dim" | "yellow" | "red" | "redBold";
 

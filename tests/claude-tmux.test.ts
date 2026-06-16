@@ -2,7 +2,7 @@
 // Creates throwaway tmux sessions (named cctest-*) and tears them down after.
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isClaudeProcess, parseProcTable, findClaudeRoots, isWaitingPrompt, newestJsonl, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, setPaneTranscript, transcriptPathFromEvent, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, emptyTailAcc, foldTail, accInfo, parseTailLine, parseTranscriptTail, cleanPrompt, modelWindow, ctxPct, ctxBand, collapseRollup, type GitState, type Pane, type CtxBand, type CiState } from "../src/claude-tmux.ts";
+import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isClaudeProcess, parseProcTable, findClaudeRoots, isWaitingPrompt, newestJsonl, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, setPaneTranscript, transcriptPathFromEvent, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, emptyTailAcc, foldTail, accInfo, parseTailLine, parseTranscriptTail, cleanPrompt, modelWindow, ctxPct, ctxBand, collapseRollup, repoSlug, type GitState, type Pane, type CtxBand, type CiState } from "../src/claude-tmux.ts";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
@@ -1226,4 +1226,27 @@ test("collapseRollup: queued CheckRun (no conclusion yet) is pending", () => {
 
 test("collapseRollup: COMPLETED CheckRun with no conclusion → treated as pass", () => {
   expect(collapseRollup([{ status: "COMPLETED" }])).toBe("pass");
+});
+
+test("repoSlug: scp-style ssh remote", () => {
+  expect(repoSlug("git@github.com:owner/repo.git")).toBe("owner/repo");
+});
+
+test("repoSlug: https remote with and without .git", () => {
+  expect(repoSlug("https://github.com/owner/repo.git")).toBe("owner/repo");
+  expect(repoSlug("https://github.com/owner/repo")).toBe("owner/repo");
+});
+
+test("repoSlug: ssh:// URL", () => {
+  expect(repoSlug("ssh://git@github.com/owner/repo.git")).toBe("owner/repo");
+});
+
+test("repoSlug: trailing slash tolerated", () => {
+  expect(repoSlug("https://github.com/owner/repo/")).toBe("owner/repo");
+});
+
+test("repoSlug: non-github or null → null", () => {
+  expect(repoSlug("git@gitlab.com:owner/repo.git")).toBeNull();
+  expect(repoSlug(null)).toBeNull();
+  expect(repoSlug("")).toBeNull();
 });
