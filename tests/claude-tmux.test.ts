@@ -1250,3 +1250,11 @@ test("repoSlug: non-github or null → null", () => {
   expect(repoSlug(null)).toBeNull();
   expect(repoSlug("")).toBeNull();
 });
+
+test("repoSlug: repo name with dots (not .git) is preserved", () => {
+  expect(repoSlug("git@github.com:owner/my.dotted.repo.git")).toBe("owner/my.dotted.repo");
+});
+
+test("repoSlug: extra path segments are not absorbed into the slug", () => {
+  expect(repoSlug("https://github.com/owner/repo/tree/main")).toBeNull();
+});

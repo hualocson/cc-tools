@@ -87,7 +87,7 @@ export function collapseRollup(checks: RollupNode[]): CiState {
  */
 export function repoSlug(url: string | null): string | null {
   if (!url) return null;
-  const m = url.match(/github\.com[:/]([^/]+)\/(.+?)(?:\.git)?\/?$/);
+  const m = url.match(/github\.com[:/]([^/]+)\/([^/]+?)(?:\.git)?\/?$/);
   return m ? `${m[1]}/${m[2]}` : null;
 }
 
