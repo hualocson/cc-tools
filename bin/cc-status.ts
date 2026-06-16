@@ -324,9 +324,10 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
     if (showPrompt) {
       const budget = Math.max(1, cols - leadW - ctxCellW - elapsedW);
       const lineA = truncate(lead + marker + nest + win + ctxCell + fit(promptText, budget) + elapsedCell, cols);
-      // (spin || "  ") keeps a 2-cell gutter so the action aligns under the prompt
-      // text even on a frame where the spinner is momentarily empty.
-      const lineB = truncate(" ".repeat(leadW) + (spin || "  ") + liveAction, cols);
+      // lineB aligns the live action under the prompt text: the prompt sits after
+      // the ctx slot on lineA, so indent by leadW + ctxCellW (then the 2-cell
+      // spinner gutter). (spin || "  ") keeps the gutter even on an empty-spinner frame.
+      const lineB = truncate(" ".repeat(leadW + ctxCellW) + (spin || "  ") + liveAction, cols);
       return [styleLead(lineA), dimOrCyan(lineB)];
     }
     const budget = Math.max(1, cols - leadW - ctxCellW - spinW - elapsedW);

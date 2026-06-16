@@ -690,15 +690,15 @@ test("formatRow grouped: idle → still a single line", () => {
   expect(lines.length).toBe(1);
 });
 
-test("formatRow grouped: action line is indented to leadW + 2-cell gutter (under win, not under ctx slot)", () => {
-  // With the ctx slot added to lineA, the prompt text sits at leadW + ctxCellW + promptGlyphW;
-  // lineB stays anchored at leadW + 2 (the no-spinner gutter under win), per the design
-  // requirement that lineB's indent must stay under win, not under the ctx slot.
+test("formatRow grouped: action aligns under the prompt text, even with the ctx slot on lineA", () => {
   const lines = formatRow(row({ state: "busy", doing: "Bash  run suite", prompt: "fix the bug" }), false, 80, true); // no spinner
   const p = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
+  // The ctx slot shifts the prompt text right on lineA; lineB must shift by the same
+  // amount so the live action still sits directly under the prompt text.
+  const promptCol = col(p(lines[0]), "fix the bug");
   const actionCol = col(p(lines[1]), "Bash  run suite");
-  // leadW = STATE_W(10) + marker(2) + nest(2) + win("w1  "=4) = 18; gutter = 2 → action at 20.
-  expect(actionCol).toBe(20);
+  expect(promptCol).toBeGreaterThan(0);
+  expect(actionCol).toBe(promptCol);
 });
 
 test("formatRow grouped + selected: busy with prompt → both lines bold-cyan, marker on the lead line", () => {
