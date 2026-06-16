@@ -21,6 +21,7 @@ export interface Pane {
   hookState?: string; // @claude_state set by cc-hook; undefined when unset (no hooks / pre-install)
   hookAt?: number | null; // @claude_state_at as epoch MS; null when unset
   transcript?: string; // @claude_transcript set by cc-hook; undefined when unset
+  ephemeral?: boolean; // @cc_ephemeral set by cc-status spawn; true = auto-close window
 }
 
 /** A worktree's git working-tree status: branch, changed-file count, ahead/behind base. */
@@ -242,6 +243,7 @@ export async function claudePanes(): Promise<Pane[]> {
     "#{@claude_state}", // pane option set by cc-hook; empty when unset
     "#{@claude_state_at}", // unix seconds; empty when unset
     "#{@claude_transcript}", // transcript path set by cc-hook; empty when unset
+    "#{@cc_ephemeral}", // set by cc-status spawn on an auto-close window; empty when unset
     "#{pane_pid}", // pane's lead process; root of the descendant-scan fallback
   ].join("\t");
   const { stdout } = await tmux(["list-panes", "-a", "-F", fmt]);
@@ -254,7 +256,7 @@ export async function claudePanes(): Promise<Pane[]> {
   const candidates: Array<{ pane: Pane; pid: string }> = [];
   for (const line of stdout.split("\n")) {
     if (!line) continue;
-    const [session, paneId, cmd, title, path, windowIndex, hookState, hookAt, transcript, panePid] =
+    const [session, paneId, cmd, title, path, windowIndex, hookState, hookAt, transcript, ephemeral, panePid] =
       line.split("\t");
     const atSec = Number(hookAt);
     const pane: Pane = {
@@ -267,6 +269,7 @@ export async function claudePanes(): Promise<Pane[]> {
       hookState: hookState ? hookState : undefined,
       hookAt: hookAt && Number.isFinite(atSec) ? atSec * 1000 : null, // seconds → ms
       transcript: transcript ? transcript : undefined,
+      ephemeral: ephemeral ? true : undefined,
     };
     if (isClaudeCmd(cmd)) panes.push(pane);
     else if (hookState || transcript) candidates.push({ pane, pid: panePid });

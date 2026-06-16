@@ -49,6 +49,7 @@ export interface Row {
   prompt: string; // pending user prompt during the idle→busy gap; "" when none
   isSelf: boolean;
   label: string; // SESSION column text; gets a ⟨w<n>⟩ suffix when the session repeats
+  ephemeral: boolean; // cc-status-spawned auto-close window; renders a ghost marker
   path: string; // pane cwd; searched by the / filter, otherwise display-agnostic
   git?: GitState | null; // worktree git status, set in refresh() from the cache; undefined/null = none
   ctxPct: number | null; // context-window usage %, set in refresh() from the transcript; null = blank
@@ -101,11 +102,12 @@ export function formatCtxSlot(pct: number | null): string {
  * Build the `tmux new-window` argv that launches a named Claude in `session`,
  * started in `path`. The command is passed as an argv vector (not a shell
  * string), so `name` is shell-safe — spaces and metacharacters survive intact.
- * `new-window` selects the new window as the session's active window (no -d). Pure.
+ * `new-window` selects the new window as the session's active window (no -d); the
+ * `-P -F` prints the new pane id so the caller can stamp/rename it. Pure.
  */
 export function spawnArgv(session: string, path: string, name: string): string[] {
   return [
-    "new-window", "-t", session, "-c", path,
+    "new-window", "-t", session, "-c", path, "-P", "-F", "#{pane_id}",
     "claude", "--dangerously-skip-permissions", "--name", name,
   ];
 }
@@ -364,7 +366,9 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
     const lead = stateCell(r.state, r.fresh); // fixed-width STATE column at col 0
     const marker = selected ? `${GLYPHS.marker} ` : "  ";
     const nest = "  "; // 1 tab: nest the child under its session-group header
-    const win = "w" + r.windowIndex; // no trailing pad: CTX_GAP below gives the single gap to the slot
+    // no trailing pad: CTX_GAP below gives the single gap to the slot. A ghost
+    // prefixes the tag for a cc-status-spawned auto-close window.
+    const win = (r.ephemeral ? GLYPHS.ephemeral + " " : "") + "w" + r.windowIndex;
     // reserved slot after the w<n> tag: 2-cell gap + 4-cell % + 2-cell gap, so the
     // % never butts against the inline doing/prompt text that follows on this line.
     const ctxCell = CTX_GAP + formatCtxSlot(r.ctxPct) + CTX_GAP;
@@ -414,7 +418,9 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   // metrics cluster. CTX_GAP separates name↔slot; CTX_SLOT_W is the 4-cell %.
   const ctxW = CTX_GAP.length + CTX_SLOT_W;
   const nameBudget = Math.max(1, cols - STATE_W - markerW - ctxW - metricsW);
-  const name = fitSessionLabel(r.label, nameBudget).trimEnd(); // natural width (truncated only if huge)
+  // A ghost prefixes the label for a cc-status-spawned auto-close session.
+  const labelText = r.ephemeral ? `${GLYPHS.ephemeral} ${r.label}` : r.label;
+  const name = fitSessionLabel(labelText, nameBudget).trimEnd(); // natural width (truncated only if huge)
   const left = lead + marker + name + CTX_GAP + formatCtxSlot(r.ctxPct);
   const l1plain = truncate(fit(left, Math.max(0, cols - metricsW)) + metricsCell, cols);
   const ctxStart = STATE_W + markerW + [...name].length + CTX_GAP.length; // start of the 4-cell slot
@@ -658,6 +664,7 @@ export function buildRows(
         prompt: "", // ditto — the gap prompt, filled in refresh()
         isSelf: p.paneId === selfPaneId,
         label,
+        ephemeral: !!p.ephemeral,
         path: p.path,
         ctxPct: null, // filled in refresh() from parseTranscriptTail; buildRows stays pure
         ctxBand: "dim" as CtxBand, // annotate so the map() literal doesn't widen to string
@@ -1180,13 +1187,22 @@ async function spawn(): Promise<void> {
     render(); // cancelled — repaint over the popup's residue
     return;
   }
+  let paneId: string;
   try {
-    await tmux(spawnArgv(session, path, name));
+    const { stdout } = await tmux(spawnArgv(session, path, name));
+    paneId = stdout.trim();
   } catch {
     state.flash = `couldn't spawn in ${session} — gone?`;
     render();
     return;
   }
+  // Mark the new window as an ephemeral (auto-close) cc-status spawn: stamp a pane
+  // option the monitor reads back (ghost in the TUI), and pin a ghost-prefixed
+  // window name in the tmux status bar — automatic-rename off so the running
+  // command can't clobber it (same trick as pinWindowName).
+  await tmux(["set-option", "-p", "-t", paneId, "@cc_ephemeral", "1"]);
+  await tmux(["set-window-option", "-t", paneId, "automatic-rename", "off"]);
+  await tmux(["rename-window", "-t", paneId, `${GLYPHS.ephemeral} ${name}`]);
   await switchToSession(session);
 }
 

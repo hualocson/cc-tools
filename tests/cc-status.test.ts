@@ -876,16 +876,16 @@ describe("formatRow context slot", () => {
 });
 
 describe("spawnArgv", () => {
-  test("builds the new-window command with claude flags", () => {
+  test("builds the new-window command with claude flags and prints the pane id", () => {
     expect(spawnArgv("bp#712", "/home/x/wt/712", "auth")).toEqual([
-      "new-window", "-t", "bp#712", "-c", "/home/x/wt/712",
+      "new-window", "-t", "bp#712", "-c", "/home/x/wt/712", "-P", "-F", "#{pane_id}",
       "claude", "--dangerously-skip-permissions", "--name", "auth",
     ]);
   });
 
   test("keeps a name with spaces as a single argv element", () => {
     const a = spawnArgv("s", "/p", "fix the bug");
-    expect(a).toHaveLength(9);
+    expect(a).toHaveLength(12);
     expect(a[a.length - 1]).toBe("fix the bug");
   });
 });
@@ -904,5 +904,31 @@ describe("spawnPopupArgs", () => {
     const script = a[a.indexOf("-c") + 1];
     expect(script).not.toContain("/tmp/x"); // path is $1, never spliced into the script
     expect(script).toContain('"$1"');
+  });
+});
+
+describe("ephemeral spawn marker", () => {
+  test("buildRows carries the pane's ephemeral flag (default false)", () => {
+    const panes = [pane({ session: "a", paneId: "%1", ephemeral: true }), pane({ session: "b", paneId: "%2" })];
+    const cur = new Map([["%1", "q"], ["%2", "q"]]);
+    const rows = buildRows(panes, cur, cur, "");
+    expect(rows.find((r) => r.paneId === "%1")!.ephemeral).toBe(true);
+    expect(rows.find((r) => r.paneId === "%2")!.ephemeral).toBe(false);
+  });
+
+  test("a flat ephemeral row prefixes the label with the ghost glyph", () => {
+    const [l1] = formatRow(flatRow({ ephemeral: true }), false, 80);
+    expect(l1).toContain(GLYPHS.ephemeral);
+  });
+
+  test("a non-ephemeral row shows no ghost", () => {
+    const [l1] = formatRow(flatRow({ ephemeral: false }), false, 80);
+    expect(l1).not.toContain(GLYPHS.ephemeral);
+  });
+
+  test("a grouped ephemeral child prefixes the w<n> tag with the ghost", () => {
+    const [l1] = formatRow(flatRow({ windowIndex: "2", ephemeral: true }), false, 80, true);
+    expect(l1).toContain(GLYPHS.ephemeral);
+    expect(l1).toContain("w2");
   });
 });
