@@ -57,7 +57,8 @@ interface RollupNode {
 }
 
 // Conclusion/state strings that mean a check failed, vs is still running. Anything
-// else (SUCCESS/NEUTRAL/SKIPPED/empty) is treated as success.
+// else (SUCCESS/NEUTRAL/SKIPPED/empty) is treated as success. Values are GitHub's
+// own CheckRun conclusion / StatusContext state enums (gh statusCheckRollup).
 const CI_FAIL = new Set(["FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"]);
 const CI_PENDING = new Set(["PENDING", "QUEUED", "IN_PROGRESS", "WAITING", "EXPECTED", "REQUESTED"]);
 

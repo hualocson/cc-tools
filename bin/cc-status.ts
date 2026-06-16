@@ -345,8 +345,9 @@ function stateColor(s: Row["state"], fresh = false): string {
 
 /**
  * Color line 1's leading STATE column (the first `stateW` display cells), optionally
- * paint a mid-line segment (the ctx slot) with a band color, and dim the trailing
- * `metricsW`-cell metrics cluster (git), leaving the SESSION label at default weight.
+ * paint a mid-line segment (the ctx slot) with a band color, dim the trailing
+ * `metricsW`-cell metrics cluster (git), and optionally override the PR fragment at
+ * the tail end with its own color — leaving the SESSION label at default weight.
  * The STATE column is fixed left — never truncated so it can't bleed; the metrics are
  * the last `metricsW` code points. The optional `ctx` param paints a mid-line segment
  * in a single code-point walk so escapes never corrupt the slice math. The three
@@ -1092,6 +1093,11 @@ async function sweepGit(now: number, paths: string[]): Promise<void> {
  */
 async function sweepPr(now: number, paths: string[]): Promise<void> {
   if (state.prSweeping || now - state.prSweepAt < PR_REFRESH_MS) return;
+  // Defer until the git cache is warm: sweepPr reads gitCache for each worktree's
+  // branch/upstream/origin, but sweepGit (kicked the same tick) only fills it after
+  // its awaits. Bailing WITHOUT stamping prSweepAt means the next tick retries once
+  // git data lands, instead of blanking every PR for a full PR_REFRESH_MS.
+  if (state.gitCache.size === 0) return;
   state.prSweeping = true;
   state.prSweepAt = now;
   try {
