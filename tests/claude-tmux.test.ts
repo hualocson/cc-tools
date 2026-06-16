@@ -1223,3 +1223,7 @@ test("collapseRollup: StatusContext ERROR is a fail", () => {
 test("collapseRollup: queued CheckRun (no conclusion yet) is pending", () => {
   expect(collapseRollup([{ __typename: "CheckRun", status: "QUEUED" }])).toBe("pending");
 });
+
+test("collapseRollup: COMPLETED CheckRun with no conclusion → treated as pass", () => {
+  expect(collapseRollup([{ status: "COMPLETED" }])).toBe("pass");
+});
