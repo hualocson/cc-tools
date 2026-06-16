@@ -95,6 +95,34 @@ export function formatCtxSlot(pct: number | null): string {
   if (pct == null) return " ".repeat(CTX_SLOT_W);
   return fit(`${GLYPHS.context} ${pct}%`, CTX_SLOT_W); // icon + pct, left-aligned, padded to width
 }
+/**
+ * Build the `tmux new-window` argv that launches a named Claude in `session`,
+ * started in `path`. The command is passed as an argv vector (not a shell
+ * string), so `name` is shell-safe — spaces and metacharacters survive intact.
+ * `new-window` selects the new window as the session's active window (no -d). Pure.
+ */
+export function spawnArgv(session: string, path: string, name: string): string[] {
+  return [
+    "new-window", "-t", session, "-c", path,
+    "claude", "--dangerously-skip-permissions", "--name", name,
+  ];
+}
+
+/**
+ * Build the `tmux display-popup` argv that prompts for a session name and writes
+ * it to `tmpPath`. The path is passed as a positional arg ($1) — never spliced
+ * into the script string — so it stays shell-safe. `-E` closes the popup when the
+ * inner shell command exits; an Esc-dismiss exits `read` without writing. Pure.
+ */
+export function spawnPopupArgs(tmpPath: string): string[] {
+  return [
+    "display-popup", "-E", "-w", "54", "-h", "5", "-T", " New Claude session ",
+    "sh", "-c",
+    'printf "Name: "; read -r n; [ -n "$n" ] && printf "%s" "$n" > "$1"',
+    "sh", tmpPath,
+  ];
+}
+
 function ctxColor(band: CtxBand): string {
   switch (band) {
     case "dim": return "\x1b[2m";

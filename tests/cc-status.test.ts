@@ -20,6 +20,8 @@ import {
   filterRows,
   decodeKey,
   SELECT_BG,
+  spawnArgv,
+  spawnPopupArgs,
   type DisplayLine,
   type Row,
 } from "../bin/cc-status.ts";
@@ -870,5 +872,37 @@ describe("formatRow context slot", () => {
     const visible = withSlot.replace(/\x1b\[[0-9;]*m/g, "");
     expect([...visible].length).toBeLessThanOrEqual(40);
     expect(withSlot).toContain("50%");
+  });
+});
+
+describe("spawnArgv", () => {
+  test("builds the new-window command with claude flags", () => {
+    expect(spawnArgv("bp#712", "/home/x/wt/712", "auth")).toEqual([
+      "new-window", "-t", "bp#712", "-c", "/home/x/wt/712",
+      "claude", "--dangerously-skip-permissions", "--name", "auth",
+    ]);
+  });
+
+  test("keeps a name with spaces as a single argv element", () => {
+    const a = spawnArgv("s", "/p", "fix the bug");
+    expect(a).toHaveLength(9);
+    expect(a[a.length - 1]).toBe("fix the bug");
+  });
+});
+
+describe("spawnPopupArgs", () => {
+  test("starts with display-popup, is -E, titled, and ends with the temp path", () => {
+    const a = spawnPopupArgs("/tmp/cc-spawn-1-2");
+    expect(a[0]).toBe("display-popup");
+    expect(a).toContain("-E");
+    expect(a[a.indexOf("-T") + 1]).toBe(" New Claude session ");
+    expect(a[a.length - 1]).toBe("/tmp/cc-spawn-1-2");
+  });
+
+  test("passes the temp path as a positional arg, not interpolated into the script", () => {
+    const a = spawnPopupArgs("/tmp/x");
+    const script = a[a.indexOf("-c") + 1];
+    expect(script).not.toContain("/tmp/x"); // path is $1, never spliced into the script
+    expect(script).toContain('"$1"');
   });
 });
