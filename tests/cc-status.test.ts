@@ -905,6 +905,12 @@ describe("spawnPopupArgs", () => {
     expect(script).not.toContain("/tmp/x"); // path is $1, never spliced into the script
     expect(script).toContain('"$1"');
   });
+
+  test("reads one key at a time so Esc cancels immediately (not line-buffered)", () => {
+    const a = spawnPopupArgs("/tmp/x");
+    const script = a[a.indexOf("-c") + 1];
+    expect(script).toContain("read -rsn1"); // single-key read, not `read -r n`
+  });
 });
 
 describe("ephemeral spawn marker", () => {
