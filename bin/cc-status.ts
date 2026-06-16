@@ -65,6 +65,25 @@ const IDLE_FRESH_WINDOW_MS = 5 * 60_000; // < this: row is "just finished" (gree
 const IDLE_COARSE_AFTER_MS = 10 * 60_000; // ≥ this: drop seconds from the elapsed (12m, not 12m 41s)
 const FRESH_COLOR = "\x1b[32m"; // green — STATE-column color for a freshly-idle ("just finished") row
 const BUSY_COLOR = "\x1b[34m"; // blue — STATE-column color for an actively-working row
+
+// Context-usage column: a fixed 4-cell slot ("100%" is the widest) rendered just
+// after the session label. Color is graded by band (see ctxBand in the library).
+const CTX_SLOT_W = 4;
+const CTX_GAP = "  "; // 2-space gap separating the label from the slot
+export function formatCtxSlot(pct: number | null): string {
+  if (pct == null) return " ".repeat(CTX_SLOT_W);
+  const s = `${pct}%`;
+  return s.length >= CTX_SLOT_W ? s : " ".repeat(CTX_SLOT_W - s.length) + s;
+}
+function ctxColor(band: CtxBand): string {
+  switch (band) {
+    case "dim": return "\x1b[2m";
+    case "yellow": return "\x1b[33m";
+    case "red": return "\x1b[31m";
+    case "redBold": return "\x1b[1;31m";
+  }
+}
+
 const FRESH_GLYPH = GLYPHS.state.fresh; // STATE glyph for a freshly-idle ("just finished") row
 const IDLE_GLYPH = GLYPHS.state.idle; // STATE glyph for a normal (settled) idle row
 const SCROLLOFF = 1; // viewport: keep this many context rows past the cursor before scrolling
@@ -213,23 +232,38 @@ function stateColor(s: Row["state"], fresh = false): string {
 }
 
 /**
- * Color line 1's leading STATE column (the first `stateW` display cells) and dim its
- * trailing `metricsW`-cell metrics cluster (git + elapsed), leaving the SESSION label
- * at default weight. The STATE column is fixed left — never truncated, so it can't
- * bleed; the metrics are the last `metricsW`. No-ops a part truncation has eaten. Pure.
+ * Color line 1's leading STATE column (the first `stateW` display cells), optionally
+ * paint a mid-line segment (the ctx slot) with a band color, and dim the trailing
+ * `metricsW`-cell metrics cluster (git), leaving the SESSION label at default weight.
+ * The STATE column is fixed left — never truncated so it can't bleed; the metrics are
+ * the last `metricsW` code points. The optional `ctx` param paints a mid-line segment
+ * in a single code-point walk so escapes never corrupt the slice math. Pure.
  */
-function styleRow1(line: string, stateClr: string, stateW: number, metricsW: number): string {
+function styleRow1(
+  line: string,
+  stateClr: string,
+  stateW: number,
+  metricsW: number,
+  ctx?: { start: number; width: number; ansi: string },
+): string {
   const a = [...line];
   if (a.length === 0) return line;
-  const hasTail = metricsW > 0 && metricsW < a.length;
-  const tail = hasTail ? `\x1b[2m${a.slice(a.length - metricsW).join("")}\x1b[0m` : "";
-  const headArr = hasTail ? a.slice(0, a.length - metricsW) : a;
-  const w = Math.min(stateW, headArr.length);
-  const head =
-    stateClr && w > 0
-      ? `${stateClr}${headArr.slice(0, w).join("")}\x1b[0m${headArr.slice(w).join("")}`
-      : headArr.join("");
-  return head + tail;
+  const n = a.length;
+  const hasTail = metricsW > 0 && metricsW < n;
+  const tailStart = hasTail ? n - metricsW : n;
+  const headW = stateClr ? Math.min(stateW, tailStart) : 0; // STATE-colored prefix
+  const paintCtx = !!(ctx && ctx.ansi && ctx.width > 0 && ctx.start >= 0 && ctx.start + ctx.width <= n);
+  let out = "";
+  for (let i = 0; i < n; i++) {
+    if (headW > 0 && i === 0) out += stateClr;
+    if (paintCtx && i === ctx!.start) out += ctx!.ansi;
+    if (hasTail && i === tailStart) out += "\x1b[2m";
+    out += a[i];
+    if (headW > 0 && i === headW - 1) out += "\x1b[0m";
+    if (paintCtx && i === ctx!.start + ctx!.width - 1) out += "\x1b[0m";
+  }
+  if (hasTail) out += "\x1b[0m";
+  return out;
 }
 
 /**
@@ -299,12 +333,23 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   const metrics = [branch, git].filter(Boolean).join("  ");
   const metricsCell = metrics ? "  " + metrics : ""; // 2-space min gap from the label
   const metricsW = [...metricsCell].length;
-  const lblBudget = Math.max(1, cols - STATE_W - [...marker].length - metricsW);
+  // Context-usage slot sits between the label and the metrics cluster, always
+  // reserved (blank when unknown) so the column stays aligned down the list.
+  const ctxCell = CTX_GAP + formatCtxSlot(r.ctxPct);
+  const ctxCellW = [...ctxCell].length; // CTX_GAP + CTX_SLOT_W
+  const markerW = [...marker].length;
+  const lblBudget = Math.max(1, cols - STATE_W - markerW - ctxCellW - metricsW);
   const ident = fitSessionLabel(r.label, lblBudget);
-  const l1plain = truncate(lead + marker + ident + metricsCell, cols);
+  const l1plain = truncate(lead + marker + ident + ctxCell + metricsCell, cols);
+  const ctxStart = STATE_W + markerW + [...ident].length + CTX_GAP.length; // start of the 4-cell slot
+  const ctxAnsi = r.ctxPct == null ? "" : ctxColor(r.ctxBand);
   const l1 = selected
     ? `\x1b[1;36m${l1plain}\x1b[0m`
-    : styleRow1(l1plain, stateColor(r.state, r.fresh), STATE_W, metricsW);
+    : styleRow1(l1plain, stateColor(r.state, r.fresh), STATE_W, metricsW, {
+        start: ctxStart,
+        width: CTX_SLOT_W,
+        ansi: ctxAnsi,
+      });
 
   const elapsedCell = r.timer ? "  " + r.timer : "";
   const elapsedW = [...elapsedCell].length;

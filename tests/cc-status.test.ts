@@ -8,6 +8,7 @@ import {
   formatHeader,
   headerLine,
   formatRow,
+  formatCtxSlot,
   renderFrame,
   scrollIndicator,
   trackIdle,
@@ -803,5 +804,48 @@ describe("buildRows context defaults", () => {
     const rows = buildRows(panes, new Map(), new Map([["%1", "screen"]]), "%self");
     expect(rows[0].ctxPct).toBeNull();
     expect(rows[0].ctxBand).toBe("dim");
+  });
+});
+
+const flatRow = (over: any = {}) => ({
+  session: "demo", paneId: "%1", windowIndex: "0", state: "idle", timer: null, fresh: false,
+  ver: "2.1.170", title: "t", doing: "", prompt: "", isSelf: false, label: "demo",
+  path: "/tmp", git: null, ctxPct: null, ctxBand: "dim", ...over,
+});
+
+describe("formatCtxSlot", () => {
+  test("null → 4 blanks; values right-justified to 4 cells", () => {
+    expect(formatCtxSlot(null)).toBe("    ");
+    expect(formatCtxSlot(8)).toBe("  8%");
+    expect(formatCtxSlot(48)).toBe(" 48%");
+    expect(formatCtxSlot(100)).toBe("100%");
+  });
+});
+
+describe("formatRow context slot", () => {
+  test("a flat row shows the % after the label and colors it by band", () => {
+    const [l1] = formatRow(flatRow({ ctxPct: 48, ctxBand: "yellow" }), false, 80);
+    expect(l1).toContain("48%");
+    expect(l1).toContain("\x1b[33m"); // yellow band escape present
+  });
+
+  test("null ctxPct renders the blank slot (no stray %), no band color", () => {
+    const [l1] = formatRow(flatRow({ ctxPct: null, ctxBand: "dim" }), false, 80);
+    expect(l1).not.toContain("%");
+  });
+
+  test("a selected row omits the band color (selection wins)", () => {
+    const [l1] = formatRow(flatRow({ ctxPct: 90, ctxBand: "redBold" }), true, 80);
+    expect(l1).toContain("90%");
+    expect(l1).not.toContain("\x1b[1;31m"); // redBold band NOT applied under selection
+    expect(l1).toContain("\x1b[1;36m"); // selection cyan
+  });
+
+  test("the slot reduces the label budget (long label truncates earlier)", () => {
+    const long = "x".repeat(200);
+    const [withSlot] = formatRow(flatRow({ label: long, ctxPct: 50, ctxBand: "yellow" }), false, 40);
+    const visible = withSlot.replace(/\x1b\[[0-9;]*m/g, "");
+    expect([...visible].length).toBeLessThanOrEqual(40);
+    expect(withSlot).toContain("50%");
   });
 });
