@@ -1,13 +1,14 @@
 // Unit tests for the pure helpers in bin/cc-status.ts. Run: bun test
 // These never touch tmux or real Claude sessions — they exercise string logic.
 
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import {
   buildDisplay,
   buildRows,
   formatHeader,
   headerLine,
   formatRow,
+  formatCtxSlot,
   renderFrame,
   scrollIndicator,
   trackIdle,
@@ -45,6 +46,8 @@ const row = (over: Partial<Row> = {}): Row => ({
   isSelf: false,
   label: "bp#710",
   path: "/work/bp",
+  ctxPct: null,
+  ctxBand: "dim",
   ...over,
 });
 
@@ -687,15 +690,15 @@ test("formatRow grouped: idle → still a single line", () => {
   expect(lines.length).toBe(1);
 });
 
-test("formatRow grouped: action aligns under the prompt text (2-cell gutter, no spinner)", () => {
+test("formatRow grouped: action aligns under the prompt text, even with the ctx slot on lineA", () => {
   const lines = formatRow(row({ state: "busy", doing: "Bash  run suite", prompt: "fix the bug" }), false, 80, true); // no spinner
   const p = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
-  // code-point columns: the busy gutter glyph is a surrogate pair, so String.indexOf
-  // (UTF-16 units) would put the prompt one unit right of the space-padded action line.
+  // The ctx slot shifts the prompt text right on lineA; lineB must shift by the same
+  // amount so the live action still sits directly under the prompt text.
   const promptCol = col(p(lines[0]), "fix the bug");
   const actionCol = col(p(lines[1]), "Bash  run suite");
   expect(promptCol).toBeGreaterThan(0);
-  expect(actionCol).toBe(promptCol); // action text sits directly under the prompt text
+  expect(actionCol).toBe(promptCol);
 });
 
 test("formatRow grouped + selected: busy with prompt → both lines bold-cyan, marker on the lead line", () => {
@@ -790,4 +793,81 @@ test("decodeKey: xterm modifyOtherKeys Ctrl-combos decode to {name, ctrl}", () =
 test("decodeKey: an unrecognized sequence falls back without throwing", () => {
   expect(decodeKey({ name: "undefined", ctrl: false, sequence: "[200~" })).toEqual({ name: "undefined", ctrl: false });
   expect(decodeKey({ ctrl: false, sequence: "" })).toEqual({ name: undefined, ctrl: false });
+});
+
+describe("buildRows context defaults", () => {
+  test("rows start with a null context % and dim band (filled in by refresh)", () => {
+    const panes = [
+      { session: "s1", paneId: "%1", windowIndex: "0", cmd: "2.1.170", title: "t", path: "/tmp",
+        hookState: null, hookAt: null },
+    ] as any;
+    const rows = buildRows(panes, new Map(), new Map([["%1", "screen"]]), "%self");
+    expect(rows[0].ctxPct).toBeNull();
+    expect(rows[0].ctxBand).toBe("dim");
+  });
+});
+
+const flatRow = (over: any = {}) => ({
+  session: "demo", paneId: "%1", windowIndex: "0", state: "idle", timer: null, fresh: false,
+  ver: "2.1.170", title: "t", doing: "", prompt: "", isSelf: false, label: "demo",
+  path: "/tmp", git: null, ctxPct: null, ctxBand: "dim", ...over,
+});
+
+describe("formatCtxSlot", () => {
+  const g = GLYPHS.context;
+  test("null → 6 blanks; values are 'icon pct%' padded to 6 cells", () => {
+    expect(formatCtxSlot(null)).toBe("      ");
+    expect(formatCtxSlot(8)).toBe(`${g} 8%  `);
+    expect(formatCtxSlot(48)).toBe(`${g} 48% `);
+    expect(formatCtxSlot(100)).toBe(`${g} 100%`);
+  });
+});
+
+describe("formatRow context slot (grouped child)", () => {
+  test("a grouped child shows its own % after the w<n> tag, colored by band", () => {
+    const [l1] = formatRow(flatRow({ windowIndex: "2", ctxPct: 72, ctxBand: "red" }), false, 80, true);
+    expect(l1).toContain("w2");
+    expect(l1).toContain("72%");
+    expect(l1).toContain("\x1b[31m"); // red band
+  });
+
+  test("a selected grouped child omits the band color", () => {
+    const [l1] = formatRow(flatRow({ windowIndex: "2", ctxPct: 72, ctxBand: "red" }), true, 80, true);
+    expect(l1).toContain("72%");
+    expect(l1).not.toContain("\x1b[31m");
+    expect(l1).toContain("\x1b[1;36m"); // selection cyan
+  });
+
+  test("null ctxPct on a grouped child renders the blank slot", () => {
+    const [l1] = formatRow(flatRow({ windowIndex: "2", ctxPct: null, ctxBand: "dim" }), false, 80, true);
+    expect(l1).not.toContain("%");
+  });
+});
+
+describe("formatRow context slot", () => {
+  test("a flat row shows the % after the label and colors it by band", () => {
+    const [l1] = formatRow(flatRow({ ctxPct: 48, ctxBand: "yellow" }), false, 80);
+    expect(l1).toContain("48%");
+    expect(l1).toContain("\x1b[33m"); // yellow band escape present
+  });
+
+  test("null ctxPct renders the blank slot (no stray %), no band color", () => {
+    const [l1] = formatRow(flatRow({ ctxPct: null, ctxBand: "dim" }), false, 80);
+    expect(l1).not.toContain("%");
+  });
+
+  test("a selected row omits the band color (selection wins)", () => {
+    const [l1] = formatRow(flatRow({ ctxPct: 90, ctxBand: "redBold" }), true, 80);
+    expect(l1).toContain("90%");
+    expect(l1).not.toContain("\x1b[1;31m"); // redBold band NOT applied under selection
+    expect(l1).toContain("\x1b[1;36m"); // selection cyan
+  });
+
+  test("the slot reduces the label budget (long label truncates earlier)", () => {
+    const long = "x".repeat(200);
+    const [withSlot] = formatRow(flatRow({ label: long, ctxPct: 50, ctxBand: "yellow" }), false, 40);
+    const visible = withSlot.replace(/\x1b\[[0-9;]*m/g, "");
+    expect([...visible].length).toBeLessThanOrEqual(40);
+    expect(withSlot).toContain("50%");
+  });
 });

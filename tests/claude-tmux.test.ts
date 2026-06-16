@@ -1,8 +1,8 @@
 // Unit tests for src/claude-tmux.ts. Run: bun test
 // Creates throwaway tmux sessions (named cctest-*) and tears them down after.
 
-import { afterAll, expect, test } from "bun:test";
-import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isClaudeProcess, parseProcTable, findClaudeRoots, isWaitingPrompt, newestJsonl, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, setPaneTranscript, transcriptPathFromEvent, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, emptyTailAcc, foldTail, accInfo, parseTailLine, parseTranscriptTail, cleanPrompt, type GitState, type Pane } from "../src/claude-tmux.ts";
+import { afterAll, describe, expect, test } from "bun:test";
+import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isClaudeProcess, parseProcTable, findClaudeRoots, isWaitingPrompt, newestJsonl, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, setPaneTranscript, transcriptPathFromEvent, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, emptyTailAcc, foldTail, accInfo, parseTailLine, parseTranscriptTail, cleanPrompt, modelWindow, ctxPct, ctxBand, type GitState, type Pane, type CtxBand } from "../src/claude-tmux.ts";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
@@ -343,7 +343,8 @@ test("buildRows with no hookState keeps the unknown-first-frame placeholder", ()
 test("formatRow: a waiting row is bold yellow on line 1", () => {
   const r: Row = {
     session: "s", paneId: "%1", windowIndex: "1", state: "waiting", timer: null, fresh: false,
-    ver: "2.1.170", title: "t", doing: "", isSelf: false, label: "s",
+    ver: "2.1.170", title: "t", doing: "", prompt: "", isSelf: false, label: "s",
+    path: "", ctxPct: null, ctxBand: "dim",
   };
   const [l1] = formatRow(r, false, 80);
   expect(l1).toContain(GLYPHS.state.waiting); // waiting gutter glyph
@@ -428,7 +429,8 @@ test("newestJsonl returns newest .jsonl name+mtime, ignores non-jsonl, null when
 function row(paneId: string, state: Row["state"]): Row {
   return {
     session: "s", paneId, windowIndex: "0", state, timer: null, fresh: false,
-    ver: "2.1.170", title: "", doing: "", isSelf: false, label: "s",
+    ver: "2.1.170", title: "", doing: "", prompt: "", isSelf: false, label: "s",
+    path: "", ctxPct: null, ctxBand: "dim",
   };
 }
 
@@ -494,7 +496,8 @@ test("trackIdle: panes that vanished are forgotten", () => {
 test("trackIdle seeds an already-idle hooked pane from hookAt, not witnessed", () => {
   const row: Row = {
     session: "s", paneId: "%5", windowIndex: "0", state: "idle", timer: null,
-    fresh: false, ver: "2.1.170", title: "", doing: "", isSelf: false, label: "s",
+    fresh: false, ver: "2.1.170", title: "", doing: "", prompt: "", isSelf: false, label: "s",
+    path: "", ctxPct: null, ctxBand: "dim",
   };
   const paneCwd = new Map([["%5", "/tmp/shared"]]);
   const prevState = new Map<string, Row["state"]>(); // no prior frame → not witnessed
@@ -515,7 +518,8 @@ test("trackIdle seeds an already-idle hooked pane from hookAt, not witnessed", (
 test("trackIdle still witnesses a busy→idle transition (green)", () => {
   const row: Row = {
     session: "s", paneId: "%6", windowIndex: "0", state: "idle", timer: null,
-    fresh: false, ver: "2.1.170", title: "", doing: "", isSelf: false, label: "s",
+    fresh: false, ver: "2.1.170", title: "", doing: "", prompt: "", isSelf: false, label: "s",
+    path: "", ctxPct: null, ctxBand: "dim",
   };
   const prevState = new Map<string, Row["state"]>([["%6", "busy"]]);
   const idleSince = new Map<string, number>();
@@ -605,20 +609,20 @@ test("formatRow: a grouped fresh idle row greens the gutter glyph", () => {
 });
 
 test("formatRow flat: line 2 shows doing, no version, full width", () => {
-  const r: Row = { session: "bp#704", paneId: "%1", windowIndex: "1", state: "busy", timer: "1m", fresh: false, ver: "2.1.170", title: "pane-title", doing: "Edit  src/auth.ts", isSelf: false, label: "bp#704" };
+  const r: Row = { session: "bp#704", paneId: "%1", windowIndex: "1", state: "busy", timer: "1m", fresh: false, ver: "2.1.170", title: "pane-title", doing: "Edit  src/auth.ts", prompt: "", isSelf: false, label: "bp#704", path: "", ctxPct: null, ctxBand: "dim" };
   const [l1, l2] = formatRow(r, false, 80, false);
   expect(l2).toContain("Edit  src/auth.ts");
   expect(l2).not.toContain("2.1.170"); // VER dropped
 });
 
 test("formatRow flat: empty doing falls back to title", () => {
-  const r: Row = { session: "bp#704", paneId: "%1", windowIndex: "1", state: "idle", timer: null, fresh: false, ver: "2.1.170", title: "fallback-title", doing: "", isSelf: false, label: "bp#704" };
+  const r: Row = { session: "bp#704", paneId: "%1", windowIndex: "1", state: "idle", timer: null, fresh: false, ver: "2.1.170", title: "fallback-title", doing: "", prompt: "", isSelf: false, label: "bp#704", path: "", ctxPct: null, ctxBand: "dim" };
   const [, l2] = formatRow(r, false, 80, false);
   expect(l2).toContain("fallback-title");
 });
 
 test("formatRow grouped: shows doing instead of title", () => {
-  const r: Row = { session: "bp#704", paneId: "%2", windowIndex: "2", state: "busy", timer: "8s", fresh: false, ver: "2.1.170", title: "t", doing: "Grep  validateSession", isSelf: false, label: "bp#704 ⟨w2⟩" };
+  const r: Row = { session: "bp#704", paneId: "%2", windowIndex: "2", state: "busy", timer: "8s", fresh: false, ver: "2.1.170", title: "t", doing: "Grep  validateSession", prompt: "", isSelf: false, label: "bp#704 ⟨w2⟩", path: "", ctxPct: null, ctxBand: "dim" };
   const [l1] = formatRow(r, false, 80, true);
   expect(l1).toContain("Grep  validateSession");
 });
@@ -952,6 +956,52 @@ test("foldTail: system promptSource and tool_result do NOT set/clear prompt", ()
   expect(accInfo(acc).errors).toBe(1);
 });
 
+describe("foldTail context usage", () => {
+  const asst = (usage: any, model = "claude-opus-4-8") => ({
+    type: "assistant",
+    message: { model, usage, content: [{ type: "text", text: "ok" }] },
+  });
+
+  test("sums the three input-side usage fields of the latest assistant message", () => {
+    const acc = emptyTailAcc();
+    foldTail(acc, asst({ input_tokens: 10, cache_read_input_tokens: 1000, cache_creation_input_tokens: 200, output_tokens: 50 }));
+    const info = accInfo(acc);
+    expect(info.ctxTokens).toBe(1210); // output_tokens excluded
+    expect(info.model).toBe("claude-opus-4-8");
+  });
+
+  test("a later assistant message overrides an earlier one", () => {
+    const acc = emptyTailAcc();
+    foldTail(acc, asst({ input_tokens: 100 }));
+    foldTail(acc, asst({ input_tokens: 5000 }, "claude-sonnet-4-6[1m]"));
+    const info = accInfo(acc);
+    expect(info.ctxTokens).toBe(5000);
+    expect(info.model).toBe("claude-sonnet-4-6[1m]");
+  });
+
+  test("missing usage fields count as zero; a usage-less assistant message zeroes the running total", () => {
+    const acc = emptyTailAcc();
+    foldTail(acc, asst({ input_tokens: 300 }));
+    foldTail(acc, { type: "assistant", message: { model: "claude-opus-4-8", content: [{ type: "text", text: "hi" }] } });
+    expect(accInfo(acc).ctxTokens).toBe(0);
+  });
+
+  test("non-assistant entries leave ctxTokens/model untouched", () => {
+    const acc = emptyTailAcc();
+    foldTail(acc, asst({ input_tokens: 700 }));
+    foldTail(acc, { type: "user", message: { content: "hello" }, promptSource: "typed" });
+    const info = accInfo(acc);
+    expect(info.ctxTokens).toBe(700);
+    expect(info.model).toBe("claude-opus-4-8");
+  });
+
+  test("fresh accumulator reports zero tokens and null model", () => {
+    const info = accInfo(emptyTailAcc());
+    expect(info.ctxTokens).toBe(0);
+    expect(info.model).toBeNull();
+  });
+});
+
 test("parseTailLine tolerates blank and garbage", () => {
   expect(parseTailLine("")).toBe(null);
   expect(parseTailLine("   ")).toBe(null);
@@ -1000,7 +1050,7 @@ test("parseTranscriptTail: extracts doing, mtime-gates, reads only the delta", a
 
 test("parseTranscriptTail: missing file → empty TailInfo", async () => {
   const info = await parseTranscriptTail(join(tmpdir(), "nope-" + process.pid, "x.jsonl"));
-  expect(info).toEqual({ doing: "", prompt: "", mode: null, turns: 0, errors: 0 });
+  expect(info).toEqual({ doing: "", prompt: "", mode: null, turns: 0, errors: 0, ctxTokens: 0, model: null });
 });
 
 test("parseTranscriptTail: shrunk file resets and re-parses from top", async () => {
@@ -1096,4 +1146,39 @@ test("cleanPrompt: empty / no extractable text → ''", () => {
   expect(cleanPrompt("")).toBe("");
   expect(cleanPrompt([{ type: "image" }])).toBe("");
   expect(cleanPrompt(undefined)).toBe("");
+});
+
+describe("modelWindow", () => {
+  test("defaults unknown / null / current models to the 1M window", () => {
+    expect(modelWindow(null)).toBe(1_000_000);
+    expect(modelWindow("claude-opus-4-8")).toBe(1_000_000);
+    expect(modelWindow("claude-sonnet-4-6[1m]")).toBe(1_000_000);
+  });
+});
+
+describe("ctxPct", () => {
+  test("null until any tokens are seen", () => {
+    expect(ctxPct(0, "claude-opus-4-8")).toBeNull();
+    expect(ctxPct(-5, "claude-opus-4-8")).toBeNull();
+  });
+  test("rounds the share of the 1M window", () => {
+    expect(ctxPct(100_000, "claude-opus-4-8")).toBe(10);
+    expect(ctxPct(205_000, "claude-opus-4-8")).toBe(21); // 20.5 → 21 (a live ~205k session)
+    expect(ctxPct(96_500, "claude-opus-4-8")).toBe(10); // 9.65 → 10
+  });
+  test("clamps over-full to 100", () => {
+    expect(ctxPct(1_500_000, "claude-opus-4-8")).toBe(100);
+  });
+});
+
+describe("ctxBand", () => {
+  test("boundaries", () => {
+    expect(ctxBand(24)).toBe("dim");
+    expect(ctxBand(25)).toBe("yellow");
+    expect(ctxBand(59)).toBe("yellow");
+    expect(ctxBand(60)).toBe("red");
+    expect(ctxBand(84)).toBe("red");
+    expect(ctxBand(85)).toBe("redBold");
+    expect(ctxBand(100)).toBe("redBold");
+  });
 });

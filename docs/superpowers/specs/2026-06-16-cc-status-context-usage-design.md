@@ -63,18 +63,22 @@ seeds `ctxTokens: 0`, `model: null`. `accInfo` projects both through.
 
 ## Denominator (window size)
 
-A pure model→window map lives beside the other tmux/TUI knowledge in
+A pure `modelWindow` helper lives beside the other tmux/TUI knowledge in
 `src/claude-tmux.ts`:
 
 ```ts
-// raw context-window sizes by model id; unknown → DEFAULT_WINDOW
-const DEFAULT_WINDOW = 200_000;
-function modelWindow(model: string | null): number { … } // 1_000_000 for known big-window ids, else DEFAULT_WINDOW
+const DEFAULT_WINDOW = 1_000_000;
+const SMALL_WINDOW_MODELS = new Set<string>([]); // legacy 200k ids, if any
+function modelWindow(model: string | null): number { … }
 ```
 
-The 1M set is seeded from the big-window model ids confirmable from the user's
-own transcripts; everything else (and `null`) falls back to `200_000`. The map is
-data — extend it later without touching call sites.
+Current models default to a ~1M window — verified empirically: a live
+`claude-opus-4-8` session sits past 200k tokens without compacting — so the
+denominator is `1_000_000` for any id (including unknown/`null`), dropping to
+`200_000` only for ids explicitly listed in `SMALL_WINDOW_MODELS`. (An earlier
+draft defaulted to 200k and detected the 1M beta via a `[1m]` suffix; that pegged
+every long session at 100%, since modern ids carry no suffix — the default is the
+opposite now.)
 
 ## Computation (pure, testable)
 
@@ -101,8 +105,8 @@ escape-code-free; it returns the band, the tool owns the rendering.
 
 ## Rendering / placement
 
-The percentage renders in `formatRow` (`bin/cc-status.ts`), on line 1, between the
-session label (`ident`) and the right-aligned metrics cell:
+The percentage renders in `formatRow` (`bin/cc-status.ts`), on line 1, **hugging
+the session name on the left** (`<name>  <pct>`) — not pushed toward the metrics:
 
 - A fixed-width slot of **4 cells** (`100%` is the widest), right-justified within
   the slot so the digits' ones-place aligns down the column; blank (4 spaces) when
@@ -110,9 +114,15 @@ session label (`ident`) and the right-aligned metrics cell:
 - Carried in `Row` as a precomputed `ctxPct: number | null` (and the chosen
   `ctxBand`), populated where the row is built from `TailInfo`, so `formatRow`
   stays a pure formatter.
-- The slot sits in the **head** region (after STATE, before the dimmed metrics
-  tail), so it participates in `lblBudget`: the session-label budget shrinks by the
-  slot width + its gap. Long labels truncate as they already do.
+- **Flat row:** the session name renders at its **natural width** (truncated only
+  if it would overflow `nameBudget = cols − STATE_W − markerW − ctxW − metricsW`),
+  then `CTX_GAP` + the 4-cell slot; the line is then padded so the metrics cluster
+  stays flush-right. So the % sits immediately beside a short name like `bp#704`
+  rather than being dragged to the right edge by a padded label.
+- **Grouped child:** the slot follows the `w<n>` tag (`CTX_GAP` + slot + `CTX_GAP`)
+  — note the **trailing** gap, so the % doesn't butt against the inline doing /
+  prompt text that continues on the same line. The busy-with-prompt action line
+  indents by `leadW + ctxCellW` so it stays aligned under the prompt text.
 
 ### Color without corrupting `styleRow1`
 
@@ -122,12 +132,18 @@ math (escape bytes counted as cells). So:
 
 - `l1plain` is built with the ctx% slot as **plain text** (no escapes), preserving
   `styleRow1`'s code-point accounting.
-- The ctx% color is applied as a **known, fixed-width segment after `styleRow1`
-  runs** — its column offset is deterministic (`STATE_W + markerW + identW + gap`),
-  so the 4-cell slot can be wrapped in the band's escape without scanning.
+- **As implemented:** rather than wrapping the slot in a separate pass after
+  `styleRow1`, `styleRow1` takes an optional `ctx { start, width, ansi }` segment and
+  paints STATE head + ctx slot + metrics tail in a **single code-point walk**. The
+  slot's column offset is deterministic (`STATE_W + markerW + [...name].length + gap`
+  on a flat row, `leadW + gap` on a grouped child),
+  and the three ranges are disjoint, so their escape pairs nest safely in one pass —
+  no escape ever lands mid-string to corrupt the slice math. (Equivalent to the
+  wrap-after approach first sketched here, but keeps all of line 1's coloring in one
+  function.)
 - On a **selected** row the whole line is wrapped bold-cyan; the ctx% color yields
-  to selection, exactly as the STATE color already does. No special-casing needed
-  beyond skipping the segment colorization when `selected`.
+  to selection, exactly as the STATE color already does. The selected path bypasses
+  `styleRow1` entirely, so no segment colorization happens.
 
 ### Grouped children
 

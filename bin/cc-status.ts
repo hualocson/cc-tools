@@ -6,6 +6,9 @@ import {
   capturePane,
   ccPaste,
   claudePanes,
+  ctxBand,
+  ctxPct,
+  type CtxBand,
   formatElapsed,
   formatGitState,
   gitState,
@@ -46,6 +49,8 @@ export interface Row {
   label: string; // SESSION column text; gets a ⟨w<n>⟩ suffix when the session repeats
   path: string; // pane cwd; searched by the / filter, otherwise display-agnostic
   git?: GitState | null; // worktree git status, set in refresh() from the cache; undefined/null = none
+  ctxPct: number | null; // context-window usage %, set in refresh() from the transcript; null = blank
+  ctxBand: CtxBand; // color band for ctxPct (dim when null)
 }
 
 const SESS_W = 38;
@@ -60,6 +65,25 @@ const IDLE_FRESH_WINDOW_MS = 5 * 60_000; // < this: row is "just finished" (gree
 const IDLE_COARSE_AFTER_MS = 10 * 60_000; // ≥ this: drop seconds from the elapsed (12m, not 12m 41s)
 const FRESH_COLOR = "\x1b[32m"; // green — STATE-column color for a freshly-idle ("just finished") row
 const BUSY_COLOR = "\x1b[34m"; // blue — STATE-column color for an actively-working row
+
+// Context-usage column: a fixed 6-cell slot — the GLYPHS.context icon + a space +
+// up to "100%" — rendered just after the session name/tag. Color is graded by band
+// (see ctxBand in the library). Blank (no icon) until a pane reports usage.
+const CTX_SLOT_W = 6;
+const CTX_GAP = " "; // 1-space gap separating the label/tag from the slot
+export function formatCtxSlot(pct: number | null): string {
+  if (pct == null) return " ".repeat(CTX_SLOT_W);
+  return fit(`${GLYPHS.context} ${pct}%`, CTX_SLOT_W); // icon + pct, left-aligned, padded to width
+}
+function ctxColor(band: CtxBand): string {
+  switch (band) {
+    case "dim": return "\x1b[2m";
+    case "yellow": return "\x1b[33m";
+    case "red": return "\x1b[31m";
+    case "redBold": return "\x1b[1;31m";
+  }
+}
+
 const FRESH_GLYPH = GLYPHS.state.fresh; // STATE glyph for a freshly-idle ("just finished") row
 const IDLE_GLYPH = GLYPHS.state.idle; // STATE glyph for a normal (settled) idle row
 const SCROLLOFF = 1; // viewport: keep this many context rows past the cursor before scrolling
@@ -191,8 +215,9 @@ export function formatHeader(
  * is applied separately by styleRow1. Pure; render only.
  */
 function stateCell(s: Row["state"], fresh = false): string {
-  // fit pads by code points, so the single-cell FRESH_GLYPH (a surrogate pair that
-  // counts as 1 code point) aligns like every other glyph — no width special-casing.
+  // fit pads to STATE_W display cells; the STATE glyphs are all single-cell (the
+  // FRESH_GLYPH surrogate pair still measures 1 cell), so the column — and the
+  // code-point offsets later layout math derives from it — stays stable across states.
   return fit(stateText(s, null, fresh), STATE_W);
 }
 
@@ -208,23 +233,40 @@ function stateColor(s: Row["state"], fresh = false): string {
 }
 
 /**
- * Color line 1's leading STATE column (the first `stateW` display cells) and dim its
- * trailing `metricsW`-cell metrics cluster (git + elapsed), leaving the SESSION label
- * at default weight. The STATE column is fixed left — never truncated, so it can't
- * bleed; the metrics are the last `metricsW`. No-ops a part truncation has eaten. Pure.
+ * Color line 1's leading STATE column (the first `stateW` display cells), optionally
+ * paint a mid-line segment (the ctx slot) with a band color, and dim the trailing
+ * `metricsW`-cell metrics cluster (git), leaving the SESSION label at default weight.
+ * The STATE column is fixed left — never truncated so it can't bleed; the metrics are
+ * the last `metricsW` code points. The optional `ctx` param paints a mid-line segment
+ * in a single code-point walk so escapes never corrupt the slice math. The three
+ * ranges (STATE head, ctx slot, metrics tail) are caller-guaranteed disjoint, which
+ * is what lets their open/close escape pairs nest safely in one pass. Pure.
  */
-function styleRow1(line: string, stateClr: string, stateW: number, metricsW: number): string {
+function styleRow1(
+  line: string,
+  stateClr: string,
+  stateW: number,
+  metricsW: number,
+  ctx?: { start: number; width: number; ansi: string },
+): string {
   const a = [...line];
   if (a.length === 0) return line;
-  const hasTail = metricsW > 0 && metricsW < a.length;
-  const tail = hasTail ? `\x1b[2m${a.slice(a.length - metricsW).join("")}\x1b[0m` : "";
-  const headArr = hasTail ? a.slice(0, a.length - metricsW) : a;
-  const w = Math.min(stateW, headArr.length);
-  const head =
-    stateClr && w > 0
-      ? `${stateClr}${headArr.slice(0, w).join("")}\x1b[0m${headArr.slice(w).join("")}`
-      : headArr.join("");
-  return head + tail;
+  const n = a.length;
+  const hasTail = metricsW > 0 && metricsW < n;
+  const tailStart = hasTail ? n - metricsW : n;
+  const headW = stateClr ? Math.min(stateW, tailStart) : 0; // STATE-colored prefix
+  const paintCtx = !!(ctx && ctx.ansi && ctx.width > 0 && ctx.start >= 0 && ctx.start + ctx.width <= n);
+  let out = "";
+  for (let i = 0; i < n; i++) {
+    if (headW > 0 && i === 0) out += stateClr;
+    if (paintCtx && i === ctx!.start) out += ctx!.ansi;
+    if (hasTail && i === tailStart) out += "\x1b[2m";
+    out += a[i];
+    if (headW > 0 && i === headW - 1) out += "\x1b[0m";
+    if (paintCtx && i === ctx!.start + ctx!.width - 1) out += "\x1b[0m";
+  }
+  if (hasTail) out += "\x1b[0m";
+  return out;
 }
 
 /**
@@ -266,27 +308,41 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
     const lead = stateCell(r.state, r.fresh); // fixed-width STATE column at col 0
     const marker = selected ? `${GLYPHS.marker} ` : "  ";
     const nest = "  "; // 1 tab: nest the child under its session-group header
-    const win = "w" + r.windowIndex + "  ";
+    const win = "w" + r.windowIndex; // no trailing pad: CTX_GAP below gives the single gap to the slot
+    // reserved slot after the w<n> tag: 2-cell gap + 4-cell % + 2-cell gap, so the
+    // % never butts against the inline doing/prompt text that follows on this line.
+    const ctxCell = CTX_GAP + formatCtxSlot(r.ctxPct) + CTX_GAP;
+    const ctxCellW = [...ctxCell].length;
     const elapsedCell = r.timer ? "  " + r.timer : "";
     const elapsedW = [...elapsedCell].length;
     const leadW = STATE_W + [...marker].length + nest.length + [...win].length;
+    const ctxStart = leadW + CTX_GAP.length; // slot starts after the 2-space gap
+    const ctxAnsi = r.ctxPct == null ? "" : ctxColor(r.ctxBand);
     const styleLead = (s: string) =>
-      selected ? `\x1b[1;36m${s}\x1b[0m` : styleRow1(s, stateColor(r.state, r.fresh), STATE_W, elapsedW);
+      selected
+        ? `\x1b[1;36m${s}\x1b[0m`
+        : styleRow1(s, stateColor(r.state, r.fresh), STATE_W, elapsedW, {
+            start: ctxStart,
+            width: CTX_SLOT_W,
+            ansi: ctxAnsi,
+          });
     if (showPrompt) {
-      const budget = Math.max(1, cols - leadW - elapsedW);
-      const lineA = truncate(lead + marker + nest + win + fit(promptText, budget) + elapsedCell, cols);
-      // (spin || "  ") keeps a 2-cell gutter so the action aligns under the prompt
-      // text even on a frame where the spinner is momentarily empty.
-      const lineB = truncate(" ".repeat(leadW) + (spin || "  ") + liveAction, cols);
+      const budget = Math.max(1, cols - leadW - ctxCellW - elapsedW);
+      const lineA = truncate(lead + marker + nest + win + ctxCell + fit(promptText, budget) + elapsedCell, cols);
+      // lineB aligns the live action under the prompt text: the prompt sits after
+      // the ctx slot on lineA, so indent by leadW + ctxCellW (then the 2-cell
+      // spinner gutter). (spin || "  ") keeps the gutter even on an empty-spinner frame.
+      const lineB = truncate(" ".repeat(leadW + ctxCellW) + (spin || "  ") + liveAction, cols);
       return [styleLead(lineA), dimOrCyan(lineB)];
     }
-    const budget = Math.max(1, cols - leadW - spinW - elapsedW);
-    const plain = truncate(lead + marker + nest + win + spin + fit(actionText, budget) + elapsedCell, cols);
+    const budget = Math.max(1, cols - leadW - ctxCellW - spinW - elapsedW);
+    const plain = truncate(lead + marker + nest + win + ctxCell + spin + fit(actionText, budget) + elapsedCell, cols);
     return [styleLead(plain)];
   }
 
   const lead = stateCell(r.state, r.fresh); // fixed-width STATE column at col 0
   const marker = selected ? `${GLYPHS.marker} ` : "  ";
+  const markerW = [...marker].length;
   const branch = formatBranch(r.git?.branch);
   const git = r.git ? formatGitState(r.git) : "";
   // Variant C: elapsed moves OFF line 1 (only branch + git stay) and pairs with the
@@ -294,12 +350,24 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   const metrics = [branch, git].filter(Boolean).join("  ");
   const metricsCell = metrics ? "  " + metrics : ""; // 2-space min gap from the label
   const metricsW = [...metricsCell].length;
-  const lblBudget = Math.max(1, cols - STATE_W - [...marker].length - metricsW);
-  const ident = fitSessionLabel(r.label, lblBudget);
-  const l1plain = truncate(lead + marker + ident + metricsCell, cols);
+  // Context-usage slot hugs the session name on the LEFT: "<name>  <pct>", always
+  // reserved (blank when unknown). The name is its natural width (not padded to fill
+  // the row), so the % sits right beside it; trailing space then flush-rights the
+  // metrics cluster. CTX_GAP separates name↔slot; CTX_SLOT_W is the 4-cell %.
+  const ctxW = CTX_GAP.length + CTX_SLOT_W;
+  const nameBudget = Math.max(1, cols - STATE_W - markerW - ctxW - metricsW);
+  const name = fitSessionLabel(r.label, nameBudget).trimEnd(); // natural width (truncated only if huge)
+  const left = lead + marker + name + CTX_GAP + formatCtxSlot(r.ctxPct);
+  const l1plain = truncate(fit(left, Math.max(0, cols - metricsW)) + metricsCell, cols);
+  const ctxStart = STATE_W + markerW + [...name].length + CTX_GAP.length; // start of the 4-cell slot
+  const ctxAnsi = r.ctxPct == null ? "" : ctxColor(r.ctxBand);
   const l1 = selected
     ? `\x1b[1;36m${l1plain}\x1b[0m`
-    : styleRow1(l1plain, stateColor(r.state, r.fresh), STATE_W, metricsW);
+    : styleRow1(l1plain, stateColor(r.state, r.fresh), STATE_W, metricsW, {
+        start: ctxStart,
+        width: CTX_SLOT_W,
+        ansi: ctxAnsi,
+      });
 
   const elapsedCell = r.timer ? "  " + r.timer : "";
   const elapsedW = [...elapsedCell].length;
@@ -532,6 +600,8 @@ export function buildRows(
         isSelf: p.paneId === selfPaneId,
         label,
         path: p.path,
+        ctxPct: null, // filled in refresh() from parseTranscriptTail; buildRows stays pure
+        ctxBand: "dim" as CtxBand, // annotate so the map() literal doesn't widen to string
       };
     })
     .sort(
@@ -901,6 +971,8 @@ async function refresh(): Promise<void> {
       const info = tpath ? await parseTranscriptTail(tpath) : null;
       r.doing = info ? info.doing : "";
       r.prompt = info ? info.prompt : "";
+      r.ctxPct = info ? ctxPct(info.ctxTokens, info.model) : null;
+      r.ctxBand = r.ctxPct == null ? "dim" : ctxBand(r.ctxPct);
     }),
   );
 
