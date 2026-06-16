@@ -91,6 +91,28 @@ export function repoSlug(url: string | null): string | null {
   return m ? `${m[1]}/${m[2]}` : null;
 }
 
+/** A worktree's open PR: its number and collapsed CI health. */
+export interface PrState {
+  number: number;
+  ci: CiState;
+}
+
+/**
+ * Compact PR/CI fragment for the metrics cluster: "✓#704" (pass), "✗#704" (fail),
+ * "●#704" (pending), "#704" (PR but no CI), or "" when there is no open PR. Glyphs
+ * from GLYPHS.ci; color is applied by the row renderer, not here. Pure.
+ */
+export function formatPrState(p: PrState | null): string {
+  if (!p) return "";
+  const tag = `#${p.number}`;
+  switch (p.ci) {
+    case "pass": return `${GLYPHS.ci.pass}${tag}`;
+    case "fail": return `${GLYPHS.ci.fail}${tag}`;
+    case "pending": return `${GLYPHS.ci.pending}${tag}`;
+    case "none": return tag;
+  }
+}
+
 /** Display color band for a context-usage %, by the design's graduated thresholds. */
 export type CtxBand = "dim" | "yellow" | "red" | "redBold";
 

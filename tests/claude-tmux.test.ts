@@ -2,7 +2,7 @@
 // Creates throwaway tmux sessions (named cctest-*) and tears them down after.
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isClaudeProcess, parseProcTable, findClaudeRoots, isWaitingPrompt, newestJsonl, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, setPaneTranscript, transcriptPathFromEvent, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, emptyTailAcc, foldTail, accInfo, parseTailLine, parseTranscriptTail, cleanPrompt, modelWindow, ctxPct, ctxBand, collapseRollup, repoSlug, type GitState, type Pane, type CtxBand, type CiState } from "../src/claude-tmux.ts";
+import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isClaudeProcess, parseProcTable, findClaudeRoots, isWaitingPrompt, newestJsonl, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, setPaneTranscript, transcriptPathFromEvent, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, emptyTailAcc, foldTail, accInfo, parseTailLine, parseTranscriptTail, cleanPrompt, modelWindow, ctxPct, ctxBand, collapseRollup, repoSlug, formatPrState, type GitState, type Pane, type CtxBand, type CiState, type PrState } from "../src/claude-tmux.ts";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
@@ -1257,4 +1257,18 @@ test("repoSlug: repo name with dots (not .git) is preserved", () => {
 
 test("repoSlug: extra path segments are not absorbed into the slug", () => {
   expect(repoSlug("https://github.com/owner/repo/tree/main")).toBeNull();
+});
+
+test("formatPrState: null → blank", () => {
+  expect(formatPrState(null)).toBe("");
+});
+
+test("formatPrState: pass / fail / pending prefix the glyph to #number", () => {
+  expect(formatPrState({ number: 704, ci: "pass" })).toBe(`${GLYPHS.ci.pass}#704`);
+  expect(formatPrState({ number: 704, ci: "fail" })).toBe(`${GLYPHS.ci.fail}#704`);
+  expect(formatPrState({ number: 704, ci: "pending" })).toBe(`${GLYPHS.ci.pending}#704`);
+});
+
+test("formatPrState: none (PR, no CI) → bare #number, no glyph", () => {
+  expect(formatPrState({ number: 704, ci: "none" })).toBe("#704");
 });

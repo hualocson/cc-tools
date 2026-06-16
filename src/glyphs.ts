@@ -23,6 +23,13 @@ export const GLYPHS = {
     behind: "↓", //  U+2193  commits-behind count prefix
   },
 
+  // CI status mark, prefixed to the PR number in the metrics cluster (color applied by the row renderer).
+  ci: {
+    pass: "\u{2713}", //    U+2713  check — all checks passing
+    fail: "\u{2717}", //    U+2717  ballot X — a check failing
+    pending: "\u{25CF}", // U+25CF  filled circle — checks in progress
+  },
+
   // Row chrome.
   marker: "\u{F0A4}", // Nerd Font PUA  selection marker
   ephemeral: "\u{EEFE}", // Nerd Font PUA  cc-status-spawned auto-close session marker
