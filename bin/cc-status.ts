@@ -118,18 +118,20 @@ export function spawnArgv(session: string, path: string, name: string): string[]
  * into the script string — so it stays shell-safe. `-E` closes the popup when the
  * inner shell command exits.
  *
- * The prompt reads ONE key at a time (`read -rsn1`) instead of a line so Esc
- * cancels immediately — a plain `read` is line-buffered and would swallow Esc into
- * the buffer until Enter. Esc → exit writing nothing (cancel); Enter (CR/NL/EOF) →
- * submit; DEL → backspace; other keys append and echo. Only a non-empty name is
- * written, so the caller treats a missing/empty file as cancel. Pure.
+ * The prompt reads ONE key at a time (`read -rsn1`) instead of a line so cancel is
+ * immediate — a plain `read` is line-buffered and would swallow the cancel key into
+ * the buffer until Enter. Cancel keys: Ctrl-C (instant — a single byte, never an
+ * escape sequence) and Esc (works, but the terminal/tmux holds a lone ESC for its
+ * escape-sequence timeout, so it lags; Ctrl-C is the snappy cancel). Enter
+ * (CR/NL/EOF) submits; DEL backspaces; other keys append and echo. Only a non-empty
+ * name is written, so the caller treats a missing/empty file as cancel. Pure.
  */
 export function spawnPopupArgs(tmpPath: string): string[] {
   const read =
-    'printf "Name (Esc cancels): "; n=""; ' +
-    'e=$(printf "\\033"); d=$(printf "\\177"); cr=$(printf "\\r"); nl=$(printf "\\nx"); nl=${nl%x}; ' +
+    'printf "Name (^C cancels): "; n=""; ' +
+    'e=$(printf "\\033"); x=$(printf "\\003"); d=$(printf "\\177"); cr=$(printf "\\r"); nl=$(printf "\\nx"); nl=${nl%x}; ' +
     'while IFS= read -rsn1 c; do case "$c" in ' +
-    '"$e") n=""; break ;; ' +
+    '"$e"|"$x") n=""; break ;; ' +
     '"$cr"|"$nl"|"") break ;; ' +
     '"$d") [ -n "$n" ] && { n="${n%?}"; printf "\\b \\b"; } ;; ' +
     '*) n="$n$c"; printf "%s" "$c" ;; ' +
