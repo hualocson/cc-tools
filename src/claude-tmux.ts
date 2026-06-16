@@ -115,6 +115,26 @@ export function formatPrState(p: PrState | null): string {
   }
 }
 
+/**
+ * The open PR's number + collapsed CI health for `branch` on `repo` (an
+ * "owner/repo" slug from repoSlug), via `gh pr view`. Returns null when there is no
+ * open PR, gh is unavailable/unauthed, or the output can't be parsed — so a row
+ * with no resolvable PR simply renders blank. Only OPEN PRs count; merged/closed
+ * return null. Network; not unit-tested against live GitHub (mirrors gitState).
+ */
+export async function prState(branch: string, repo: string): Promise<PrState | null> {
+  const out = await run(["gh", "pr", "view", branch, "--repo", repo, "--json", "number,statusCheckRollup,state"]);
+  if (out === null) return null;
+  let j: { number?: number; state?: string; statusCheckRollup?: RollupNode[] };
+  try {
+    j = JSON.parse(out);
+  } catch {
+    return null;
+  }
+  if (!j || j.state !== "OPEN" || typeof j.number !== "number") return null;
+  return { number: j.number, ci: collapseRollup(j.statusCheckRollup ?? []) };
+}
+
 /** Display color band for a context-usage %, by the design's graduated thresholds. */
 export type CtxBand = "dim" | "yellow" | "red" | "redBold";
 
