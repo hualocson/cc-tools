@@ -44,6 +44,41 @@ export function formatGitState(g: GitState): string {
   return parts.join(" ");
 }
 
+/** CI health of a PR's checks, collapsed from a gh statusCheckRollup. */
+export type CiState = "pass" | "fail" | "pending" | "none";
+
+/** One gh statusCheckRollup node: a CheckRun (status+conclusion) or StatusContext (state). */
+interface RollupNode {
+  status?: string; // CheckRun: QUEUED | IN_PROGRESS | COMPLETED
+  conclusion?: string; // CheckRun (COMPLETED): SUCCESS | FAILURE | NEUTRAL | ...
+  state?: string; // StatusContext: SUCCESS | FAILURE | PENDING | ERROR | ...
+}
+
+// Conclusion/state strings that mean a check failed, vs is still running. Anything
+// else (SUCCESS/NEUTRAL/SKIPPED/empty) is treated as success.
+const CI_FAIL = new Set(["FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"]);
+const CI_PENDING = new Set(["PENDING", "QUEUED", "IN_PROGRESS", "WAITING", "EXPECTED", "REQUESTED"]);
+
+/** Normalize a rollup node to one status string (CheckRun conclusion, or StatusContext state). */
+function rollupNodeStatus(n: RollupNode): string {
+  if (n.state) return n.state; // StatusContext
+  if (n.status && n.status !== "COMPLETED") return n.status; // CheckRun still running
+  return n.conclusion ?? ""; // COMPLETED CheckRun
+}
+
+/**
+ * Collapse a gh `statusCheckRollup` array to one CiState with fail-dominant
+ * precedence: any failing check → "fail"; else any still-running → "pending"; else
+ * "pass". An empty array (PR exists but no CI configured) → "none". Pure.
+ */
+export function collapseRollup(checks: RollupNode[]): CiState {
+  if (!checks || checks.length === 0) return "none";
+  const states = checks.map(rollupNodeStatus);
+  if (states.some((s) => CI_FAIL.has(s))) return "fail";
+  if (states.some((s) => CI_PENDING.has(s))) return "pending";
+  return "pass";
+}
+
 /** Display color band for a context-usage %, by the design's graduated thresholds. */
 export type CtxBand = "dim" | "yellow" | "red" | "redBold";
 

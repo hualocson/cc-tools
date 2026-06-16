@@ -2,7 +2,7 @@
 // Creates throwaway tmux sessions (named cctest-*) and tears them down after.
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isClaudeProcess, parseProcTable, findClaudeRoots, isWaitingPrompt, newestJsonl, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, setPaneTranscript, transcriptPathFromEvent, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, emptyTailAcc, foldTail, accInfo, parseTailLine, parseTranscriptTail, cleanPrompt, modelWindow, ctxPct, ctxBand, type GitState, type Pane, type CtxBand } from "../src/claude-tmux.ts";
+import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isClaudeProcess, parseProcTable, findClaudeRoots, isWaitingPrompt, newestJsonl, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, setPaneTranscript, transcriptPathFromEvent, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, emptyTailAcc, foldTail, accInfo, parseTailLine, parseTranscriptTail, cleanPrompt, modelWindow, ctxPct, ctxBand, collapseRollup, type GitState, type Pane, type CtxBand, type CiState } from "../src/claude-tmux.ts";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
@@ -1181,4 +1181,45 @@ describe("ctxBand", () => {
     expect(ctxBand(85)).toBe("redBold");
     expect(ctxBand(100)).toBe("redBold");
   });
+});
+
+test("collapseRollup: empty array → none (PR exists, no CI)", () => {
+  expect(collapseRollup([])).toBe("none");
+});
+
+test("collapseRollup: all success → pass", () => {
+  expect(collapseRollup([
+    { __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" },
+    { __typename: "StatusContext", state: "SUCCESS" },
+  ])).toBe("pass");
+});
+
+test("collapseRollup: neutral/skipped count as success", () => {
+  expect(collapseRollup([
+    { __typename: "CheckRun", status: "COMPLETED", conclusion: "NEUTRAL" },
+    { __typename: "CheckRun", status: "COMPLETED", conclusion: "SKIPPED" },
+  ])).toBe("pass");
+});
+
+test("collapseRollup: any failure dominates, even amid successes", () => {
+  expect(collapseRollup([
+    { __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" },
+    { __typename: "CheckRun", status: "COMPLETED", conclusion: "FAILURE" },
+    { __typename: "StatusContext", state: "PENDING" },
+  ])).toBe("fail");
+});
+
+test("collapseRollup: pending beats pass but not fail", () => {
+  expect(collapseRollup([
+    { __typename: "CheckRun", status: "IN_PROGRESS" },
+    { __typename: "StatusContext", state: "SUCCESS" },
+  ])).toBe("pending");
+});
+
+test("collapseRollup: StatusContext ERROR is a fail", () => {
+  expect(collapseRollup([{ __typename: "StatusContext", state: "ERROR" }])).toBe("fail");
+});
+
+test("collapseRollup: queued CheckRun (no conclusion yet) is pending", () => {
+  expect(collapseRollup([{ __typename: "CheckRun", status: "QUEUED" }])).toBe("pending");
 });
