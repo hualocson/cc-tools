@@ -66,14 +66,14 @@ const IDLE_COARSE_AFTER_MS = 10 * 60_000; // ≥ this: drop seconds from the ela
 const FRESH_COLOR = "\x1b[32m"; // green — STATE-column color for a freshly-idle ("just finished") row
 const BUSY_COLOR = "\x1b[34m"; // blue — STATE-column color for an actively-working row
 
-// Context-usage column: a fixed 4-cell slot ("100%" is the widest) rendered just
-// after the session label. Color is graded by band (see ctxBand in the library).
-const CTX_SLOT_W = 4;
-const CTX_GAP = "  "; // 2-space gap separating the label from the slot
+// Context-usage column: a fixed 6-cell slot — the GLYPHS.context icon + a space +
+// up to "100%" — rendered just after the session name/tag. Color is graded by band
+// (see ctxBand in the library). Blank (no icon) until a pane reports usage.
+const CTX_SLOT_W = 6;
+const CTX_GAP = " "; // 1-space gap separating the label/tag from the slot
 export function formatCtxSlot(pct: number | null): string {
   if (pct == null) return " ".repeat(CTX_SLOT_W);
-  const s = `${pct}%`;
-  return s.length >= CTX_SLOT_W ? s : " ".repeat(CTX_SLOT_W - s.length) + s;
+  return fit(`${GLYPHS.context} ${pct}%`, CTX_SLOT_W); // icon + pct, left-aligned, padded to width
 }
 function ctxColor(band: CtxBand): string {
   switch (band) {

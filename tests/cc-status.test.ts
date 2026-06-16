@@ -814,11 +814,12 @@ const flatRow = (over: any = {}) => ({
 });
 
 describe("formatCtxSlot", () => {
-  test("null → 4 blanks; values right-justified to 4 cells", () => {
-    expect(formatCtxSlot(null)).toBe("    ");
-    expect(formatCtxSlot(8)).toBe("  8%");
-    expect(formatCtxSlot(48)).toBe(" 48%");
-    expect(formatCtxSlot(100)).toBe("100%");
+  const g = GLYPHS.context;
+  test("null → 6 blanks; values are 'icon pct%' padded to 6 cells", () => {
+    expect(formatCtxSlot(null)).toBe("      ");
+    expect(formatCtxSlot(8)).toBe(`${g} 8%  `);
+    expect(formatCtxSlot(48)).toBe(`${g} 48% `);
+    expect(formatCtxSlot(100)).toBe(`${g} 100%`);
   });
 });
 
