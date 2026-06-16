@@ -952,6 +952,52 @@ test("foldTail: system promptSource and tool_result do NOT set/clear prompt", ()
   expect(accInfo(acc).errors).toBe(1);
 });
 
+describe("foldTail context usage", () => {
+  const asst = (usage: any, model = "claude-opus-4-8") => ({
+    type: "assistant",
+    message: { model, usage, content: [{ type: "text", text: "ok" }] },
+  });
+
+  test("sums the three input-side usage fields of the latest assistant message", () => {
+    const acc = emptyTailAcc();
+    foldTail(acc, asst({ input_tokens: 10, cache_read_input_tokens: 1000, cache_creation_input_tokens: 200, output_tokens: 50 }));
+    const info = accInfo(acc);
+    expect(info.ctxTokens).toBe(1210); // output_tokens excluded
+    expect(info.model).toBe("claude-opus-4-8");
+  });
+
+  test("a later assistant message overrides an earlier one", () => {
+    const acc = emptyTailAcc();
+    foldTail(acc, asst({ input_tokens: 100 }));
+    foldTail(acc, asst({ input_tokens: 5000 }, "claude-sonnet-4-6[1m]"));
+    const info = accInfo(acc);
+    expect(info.ctxTokens).toBe(5000);
+    expect(info.model).toBe("claude-sonnet-4-6[1m]");
+  });
+
+  test("missing usage fields count as zero; a usage-less assistant message zeroes the running total", () => {
+    const acc = emptyTailAcc();
+    foldTail(acc, asst({ input_tokens: 300 }));
+    foldTail(acc, { type: "assistant", message: { model: "claude-opus-4-8", content: [{ type: "text", text: "hi" }] } });
+    expect(accInfo(acc).ctxTokens).toBe(0);
+  });
+
+  test("non-assistant entries leave ctxTokens/model untouched", () => {
+    const acc = emptyTailAcc();
+    foldTail(acc, asst({ input_tokens: 700 }));
+    foldTail(acc, { type: "user", message: { content: "hello" }, promptSource: "typed" });
+    const info = accInfo(acc);
+    expect(info.ctxTokens).toBe(700);
+    expect(info.model).toBe("claude-opus-4-8");
+  });
+
+  test("fresh accumulator reports zero tokens and null model", () => {
+    const info = accInfo(emptyTailAcc());
+    expect(info.ctxTokens).toBe(0);
+    expect(info.model).toBeNull();
+  });
+});
+
 test("parseTailLine tolerates blank and garbage", () => {
   expect(parseTailLine("")).toBe(null);
   expect(parseTailLine("   ")).toBe(null);

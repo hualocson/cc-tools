@@ -494,6 +494,8 @@ export interface TailInfo {
   mode: string | null; // last `mode` entry value (normal | plan | acceptEdits | …)
   turns: number; // assistant-message count
   errors: number; // trailing consecutive tool_result.is_error===true count
+  ctxTokens: number; // input-side tokens of the latest assistant message (0 until first seen)
+  model: string | null; // model id of the latest assistant message (drives the window size)
 }
 
 /** Mutable fold state for streaming a transcript; accInfo projects it. */
@@ -503,10 +505,12 @@ export interface TailAcc {
   mode: string | null;
   turns: number;
   errors: number;
+  ctxTokens: number; // recomputed from each assistant message's usage (latest wins)
+  model: string | null;
 }
 
 export function emptyTailAcc(): TailAcc {
-  return { doing: "", pendingPrompt: "", mode: null, turns: 0, errors: 0 };
+  return { doing: "", pendingPrompt: "", mode: null, turns: 0, errors: 0, ctxTokens: 0, model: null };
 }
 
 /** Parse one JSONL line; null on blank/garbage (the schema is Claude-internal). */
@@ -592,6 +596,17 @@ export function foldTail(acc: TailAcc, e: any): void {
   const content = e?.message?.content;
   if (e.type === "assistant" && Array.isArray(content)) {
     acc.turns++;
+    // Context size = input side of THIS (latest) assistant message's usage.
+    // Output tokens are excluded — they re-enter as input next turn. A message
+    // without a usage block zeroes the total (latest assistant message wins).
+    const usage = e?.message?.usage;
+    acc.ctxTokens =
+      usage && typeof usage === "object"
+        ? (Number(usage.input_tokens) || 0) +
+          (Number(usage.cache_read_input_tokens) || 0) +
+          (Number(usage.cache_creation_input_tokens) || 0)
+        : 0;
+    if (typeof e?.message?.model === "string") acc.model = e.message.model;
     const last = content[content.length - 1];
     if (last?.type === "tool_use") {
       const arg = toolArg(last.input);
@@ -630,7 +645,7 @@ export function foldTail(acc: TailAcc, e: any): void {
 }
 
 export function accInfo(acc: TailAcc): TailInfo {
-  return { doing: acc.doing, prompt: acc.pendingPrompt, mode: acc.mode, turns: acc.turns, errors: acc.errors };
+  return { doing: acc.doing, prompt: acc.pendingPrompt, mode: acc.mode, turns: acc.turns, errors: acc.errors, ctxTokens: acc.ctxTokens, model: acc.model };
 }
 
 const tailCache = new Map<string, { mtime: number; size: number; offset: number; acc: TailAcc }>();
