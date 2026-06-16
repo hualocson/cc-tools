@@ -156,6 +156,39 @@ test("renderFrame: the last line has no trailing newline before the clear-to-end
   expect(frame).toContain("\r\n"); // earlier lines are still newline-separated
 });
 
+test("renderFrame: pads the body so the footer pins to the bottom (bodyHeight given)", () => {
+  // One 2-line row, bodyHeight 10, one footer line.
+  // Frame = colHeader(1) + body(bodyHeight=10) + separator(1) + footer(1) = 13 physical lines.
+  const frame = renderFrame(buildDisplay([row()]), "%1", 80, ["footer"], 10);
+  const segments = frame.split("\r\n");
+  expect(segments.length).toBe(1 + 10 + 1 + 1);
+  expect(frame).toContain("footer");
+});
+
+test("renderFrame: full body adds no padding (output unchanged from bodyHeight 0)", () => {
+  // Five 2-line rows = 10 body lines; bodyHeight 10 is already full -> no padding.
+  const rows = Array.from({ length: 5 }, (_, i) =>
+    row({ session: `s${i}`, paneId: `%${i}`, label: `s${i}` }),
+  );
+  const padded = renderFrame(buildDisplay(rows), "%0", 80, ["f"], 10);
+  const unpadded = renderFrame(buildDisplay(rows), "%0", 80, ["f"], 0);
+  expect(padded).toBe(unpadded);
+});
+
+test("renderFrame: empty list still pins the footer to the bottom", () => {
+  // Placeholder is 1 body line; bodyHeight 6 pads 5 blanks below it.
+  // Frame = colHeader(1) + body(6) + separator(1) + footer(1) = 9 physical lines.
+  const frame = renderFrame([], "", 80, ["0 sessions"], 6);
+  expect(frame.split("\r\n").length).toBe(1 + 6 + 1 + 1);
+  expect(frame).toContain("no Claude sessions running");
+});
+
+test("renderFrame: bodyHeight defaults to 0 (no padding) for legacy callers", () => {
+  const frame = renderFrame(buildDisplay([row()]), "%1", 80, ["footer"]);
+  // colHeader(1) + body(2) + separator(1) + footer(1) = 5 physical lines, no padding.
+  expect(frame.split("\r\n").length).toBe(5);
+});
+
 const pane = (over: Partial<Pane> = {}): Pane => ({
   session: "bp#710",
   paneId: "%1",

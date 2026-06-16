@@ -462,10 +462,12 @@ export function headerLine(cols: number): string {
  * place (no full clear → no flicker); a trailing clear-to-end-of-screen drops
  * stale rows when the table shrinks. The final line carries NO trailing newline —
  * a newline in the bottom-right cell scrolls the terminal even when the frame
- * exactly fits. `footer` is the dynamic status/help/composer lines. Pure: returns
- * the string, writing is the caller's job.
+ * exactly fits. `footer` is the dynamic status/help/composer lines. `bodyHeight`
+ * pads the body with blank lines so the footer pins to the bottom edge of the
+ * popup; 0 (the default) means no padding — preserves the legacy frame exactly.
+ * Pure: returns the string, writing is the caller's job.
  */
-export function renderFrame(visible: DisplayLine[], cursorPane: string, cols: number, footer: string[], spinner = ""): string {
+export function renderFrame(visible: DisplayLine[], cursorPane: string, cols: number, footer: string[], bodyHeight = 0, spinner = ""): string {
   const lines: string[] = [headerLine(cols)];
   if (visible.length === 0) {
     lines.push(truncate("  no Claude sessions running", cols));
@@ -479,6 +481,10 @@ export function renderFrame(visible: DisplayLine[], cursorPane: string, cols: nu
       }
     }
   }
+  // Pad the body (everything after the column-header line at index 0) up to
+  // bodyHeight physical lines so the footer pins to the bottom edge. bodyHeight
+  // 0 (the default) means no padding — preserves the legacy frame exactly.
+  for (let body = lines.length - 1; body < bodyHeight; body++) lines.push("");
   lines.push("");
   for (const f of footer) lines.push(truncate(f, cols));
 
@@ -835,7 +841,7 @@ function render(): void {
     f[0] += ` · ${scrollIndicator(scrollTop + 1, last, display.length)} ${GLYPHS.scrollUp}${GLYPHS.scrollDown}`;
   }
   const spinner = SPIN_FRAMES[state.spin % SPIN_FRAMES.length];
-  OUT.write(renderFrame(visible, state.cursorPane, cols, f, spinner));
+  OUT.write(renderFrame(visible, state.cursorPane, cols, f, bodyHeight, spinner));
 }
 
 /**
