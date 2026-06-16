@@ -22,6 +22,7 @@ import {
   SELECT_BG,
   spawnArgv,
   spawnPopupArgs,
+  fishPath,
   type DisplayLine,
   type Row,
 } from "../bin/cc-status.ts";
@@ -891,25 +892,46 @@ describe("spawnArgv", () => {
 });
 
 describe("spawnPopupArgs", () => {
-  test("starts with display-popup, is -E, titled, and ends with the temp path", () => {
-    const a = spawnPopupArgs("/tmp/cc-spawn-1-2");
+  test("is a titled, -E rounded popup ending with tmp/session/cwd positional args", () => {
+    const a = spawnPopupArgs("/tmp/cc-spawn-1-2", "bp#712", "~/w/bp");
     expect(a[0]).toBe("display-popup");
     expect(a).toContain("-E");
-    expect(a[a.indexOf("-T") + 1]).toBe(" New Claude session ");
-    expect(a[a.length - 1]).toBe("/tmp/cc-spawn-1-2");
+    expect(a[a.indexOf("-T") + 1]).toBe(" new session ");
+    expect(a[a.indexOf("-b") + 1]).toBe("rounded");
+    expect(a.slice(-3)).toEqual(["/tmp/cc-spawn-1-2", "bp#712", "~/w/bp"]); // $1 $2 $3
   });
 
-  test("passes the temp path as a positional arg, not interpolated into the script", () => {
-    const a = spawnPopupArgs("/tmp/x");
+  test("passes tmp/session/cwd as positional args, never interpolated into the script", () => {
+    const a = spawnPopupArgs("/tmp/x", "bp#712", "~/secret/path");
     const script = a[a.indexOf("-c") + 1];
-    expect(script).not.toContain("/tmp/x"); // path is $1, never spliced into the script
-    expect(script).toContain('"$1"');
+    expect(script).not.toContain("/tmp/x");
+    expect(script).not.toContain("bp#712");
+    expect(script).not.toContain("secret");
+    expect(script).toContain('"$1"'); // name written to the temp path via $1
   });
 
-  test("reads one key at a time so Esc cancels immediately (not line-buffered)", () => {
-    const a = spawnPopupArgs("/tmp/x");
+  test("reads one key at a time so cancel is immediate (not line-buffered)", () => {
+    const a = spawnPopupArgs("/tmp/x", "s", "~");
     const script = a[a.indexOf("-c") + 1];
     expect(script).toContain("read -rsn1"); // single-key read, not `read -r n`
+  });
+});
+
+describe("fishPath", () => {
+  test("shortens every component but the last, home → ~", () => {
+    expect(fishPath("/Users/son/workspace/cc-tools", "/Users/son")).toBe("~/w/cc-tools");
+  });
+  test("no home match keeps an absolute root and shortens intermediates", () => {
+    expect(fishPath("/usr/local/bin", "")).toBe("/u/l/bin");
+  });
+  test("home itself is just ~", () => {
+    expect(fishPath("/Users/son", "/Users/son")).toBe("~");
+  });
+  test("a single level under home is not shortened (it is the last component)", () => {
+    expect(fishPath("/Users/son/work", "/Users/son")).toBe("~/work");
+  });
+  test("hidden intermediate dirs keep their leading dot", () => {
+    expect(fishPath("/Users/son/.config/nvim", "/Users/son")).toBe("~/.c/nvim");
   });
 });
 

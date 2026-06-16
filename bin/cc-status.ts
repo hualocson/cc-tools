@@ -27,7 +27,7 @@ import {
 import { GLYPHS } from "../src/glyphs.ts";
 import { emitKeypressEvents } from "node:readline";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { readFile, rm } from "node:fs/promises";
 
 const PROG = "cc-status";
@@ -113,10 +113,30 @@ export function spawnArgv(session: string, path: string, name: string): string[]
 }
 
 /**
- * Build the `tmux display-popup` argv that prompts for a session name and writes
- * it to `tmpPath`. The path is passed as a positional arg ($1) — never spliced
- * into the script string — so it stays shell-safe. `-E` closes the popup when the
- * inner shell command exits.
+ * Fish-shell-style path abbreviation: `$HOME` → `~`, then every component except
+ * the last shrinks to its first character (a leading dot is kept, so `.config` →
+ * `.c`). `/Users/son/workspace/cc-tools` (home `/Users/son`) → `~/w/cc-tools`. Pure.
+ */
+export function fishPath(path: string, home: string): string {
+  let p = path;
+  if (home && (p === home || p.startsWith(home + "/"))) p = "~" + p.slice(home.length);
+  const parts = p.split("/");
+  return parts
+    .map((seg, i) => {
+      if (i === parts.length - 1) return seg; // last component stays full
+      if (seg === "" || seg === "~") return seg; // root slash / home tilde
+      if (seg.startsWith(".")) return seg.slice(0, 2); // hidden dir → ".x"
+      return seg.slice(0, 1);
+    })
+    .join("/");
+}
+
+/**
+ * Build the `tmux display-popup` argv that prompts for a session name and writes it
+ * to `tmpPath`. The popup shows where the new Claude will land (`session` + the
+ * fish-abbreviated `cwd`). All three are positional args ($1 tmp, $2 session, $3
+ * cwd) — never spliced into the script — so they stay shell-safe. Rounded blue
+ * border; `-E` closes the popup when the inner shell command exits.
  *
  * The prompt reads ONE key at a time (`read -rsn1`) instead of a line so cancel is
  * immediate — a plain `read` is line-buffered and would swallow the cancel key into
@@ -126,9 +146,15 @@ export function spawnArgv(session: string, path: string, name: string): string[]
  * (CR/NL/EOF) submits; DEL backspaces; other keys append and echo. Only a non-empty
  * name is written, so the caller treats a missing/empty file as cancel. Pure.
  */
-export function spawnPopupArgs(tmpPath: string): string[] {
+export function spawnPopupArgs(tmpPath: string, session: string, cwd: string): string[] {
+  // Header: blank line, "<session>  <cwd>" (session bold, cwd dim), a dim hint, then
+  // a blue prompt glyph on its own line so typed text echoes cleanly after it.
+  const header =
+    'printf "\\n  \\033[1m%s\\033[0m  \\033[2m%s\\033[0m\\n  \\033[2mEnter launch · ^C cancel\\033[0m\\n\\n  \\033[34m' +
+    GLYPHS.prompt +
+    '\\033[0m " "$2" "$3"; ';
   const read =
-    'printf "Name (^C cancels): "; n=""; ' +
+    'n=""; ' +
     'e=$(printf "\\033"); x=$(printf "\\003"); d=$(printf "\\177"); cr=$(printf "\\r"); nl=$(printf "\\nx"); nl=${nl%x}; ' +
     'while IFS= read -rsn1 c; do case "$c" in ' +
     '"$e"|"$x") n=""; break ;; ' +
@@ -138,8 +164,9 @@ export function spawnPopupArgs(tmpPath: string): string[] {
     'esac; done; ' +
     '[ -n "$n" ] && printf "%s" "$n" > "$1"';
   return [
-    "display-popup", "-E", "-w", "54", "-h", "5", "-T", " New Claude session ",
-    "sh", "-c", read, "sh", tmpPath,
+    "display-popup", "-E", "-w", "60", "-h", "8", "-b", "rounded", "-S", "fg=colour39",
+    "-T", " new session ",
+    "sh", "-c", header + read, "sh", tmpPath, session, cwd,
   ];
 }
 
@@ -1193,7 +1220,9 @@ async function spawn(): Promise<void> {
   }
   const { session, path } = row; // pin target now; a refresh can't retarget it
   const tmp = join(tmpdir(), `cc-spawn-${process.pid}-${Date.now()}`);
-  await tmux(spawnPopupArgs(tmp)); // display-popup -E blocks until the popup closes
+  // display-popup -E blocks until the popup closes; it shows the target session +
+  // fish-abbreviated cwd so the user can confirm where the new Claude will land.
+  await tmux(spawnPopupArgs(tmp, session, fishPath(path, homedir())));
   let name = "";
   try {
     name = (await readFile(tmp, "utf8")).trim();
