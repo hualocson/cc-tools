@@ -501,7 +501,8 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   // CI color (leading reset clears the surrounding dim). Skipped for "none" (dim).
   const nLine = [...l1plain].length;
   const ciClr = r.pr ? ciColor(r.pr.ci) : "";
-  const prPaint = prW > 0 && ciClr ? { start: nLine - prW, width: prW, ansi: "\x1b[0m" + ciClr } : undefined;
+  // only paint if the fragment survived truncation (endsWith) — a narrow terminal can cut it off
+  const prPaint = prW > 0 && ciClr && l1plain.endsWith(prCell) ? { start: nLine - prW, width: prW, ansi: "\x1b[0m" + ciClr } : undefined;
   // Always style line 1 with its state/ctx colors; selection adds the background
   // stripe on top so those foreground colors survive under the cursor.
   const l1styled = styleRow1(l1plain, stateColor(r.state, r.fresh), STATE_W, metricsW, {
