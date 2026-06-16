@@ -63,18 +63,19 @@ seeds `ctxTokens: 0`, `model: null`. `accInfo` projects both through.
 
 ## Denominator (window size)
 
-A pure model→window map lives beside the other tmux/TUI knowledge in
+A pure `modelWindow` helper lives beside the other tmux/TUI knowledge in
 `src/claude-tmux.ts`:
 
 ```ts
-// raw context-window sizes by model id; unknown → DEFAULT_WINDOW
 const DEFAULT_WINDOW = 200_000;
-function modelWindow(model: string | null): number { … } // 1_000_000 for known big-window ids, else DEFAULT_WINDOW
+// 1M when the id carries Claude Code's [1m] beta tag, else the standard window
+function modelWindow(model: string | null): number { … }
 ```
 
-The 1M set is seeded from the big-window model ids confirmable from the user's
-own transcripts; everything else (and `null`) falls back to `200_000`. The map is
-data — extend it later without touching call sites.
+Claude Code tags the 1M-context beta by suffixing the transcript's model id with
+`[1m]`, so the denominator is `1_000_000` for a `[1m]` id and `200_000` otherwise
+(including an unknown/`null` id). This detects the big window without enumerating
+model ids; it can grow into an explicit id map later with no call-site change.
 
 ## Computation (pure, testable)
 
