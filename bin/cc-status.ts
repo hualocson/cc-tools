@@ -306,21 +306,31 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
     const marker = selected ? `${GLYPHS.marker} ` : "  ";
     const nest = "  "; // 1 tab: nest the child under its session-group header
     const win = "w" + r.windowIndex + "  ";
+    const ctxCell = CTX_GAP + formatCtxSlot(r.ctxPct); // reserved 6-cell slot after the w<n> tag
+    const ctxCellW = [...ctxCell].length;
     const elapsedCell = r.timer ? "  " + r.timer : "";
     const elapsedW = [...elapsedCell].length;
     const leadW = STATE_W + [...marker].length + nest.length + [...win].length;
+    const ctxStart = leadW + CTX_GAP.length; // slot starts after the 2-space gap
+    const ctxAnsi = r.ctxPct == null ? "" : ctxColor(r.ctxBand);
     const styleLead = (s: string) =>
-      selected ? `\x1b[1;36m${s}\x1b[0m` : styleRow1(s, stateColor(r.state, r.fresh), STATE_W, elapsedW);
+      selected
+        ? `\x1b[1;36m${s}\x1b[0m`
+        : styleRow1(s, stateColor(r.state, r.fresh), STATE_W, elapsedW, {
+            start: ctxStart,
+            width: CTX_SLOT_W,
+            ansi: ctxAnsi,
+          });
     if (showPrompt) {
-      const budget = Math.max(1, cols - leadW - elapsedW);
-      const lineA = truncate(lead + marker + nest + win + fit(promptText, budget) + elapsedCell, cols);
+      const budget = Math.max(1, cols - leadW - ctxCellW - elapsedW);
+      const lineA = truncate(lead + marker + nest + win + ctxCell + fit(promptText, budget) + elapsedCell, cols);
       // (spin || "  ") keeps a 2-cell gutter so the action aligns under the prompt
       // text even on a frame where the spinner is momentarily empty.
       const lineB = truncate(" ".repeat(leadW) + (spin || "  ") + liveAction, cols);
       return [styleLead(lineA), dimOrCyan(lineB)];
     }
-    const budget = Math.max(1, cols - leadW - spinW - elapsedW);
-    const plain = truncate(lead + marker + nest + win + spin + fit(actionText, budget) + elapsedCell, cols);
+    const budget = Math.max(1, cols - leadW - ctxCellW - spinW - elapsedW);
+    const plain = truncate(lead + marker + nest + win + ctxCell + spin + fit(actionText, budget) + elapsedCell, cols);
     return [styleLead(plain)];
   }
 

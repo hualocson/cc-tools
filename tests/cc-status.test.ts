@@ -690,15 +690,15 @@ test("formatRow grouped: idle → still a single line", () => {
   expect(lines.length).toBe(1);
 });
 
-test("formatRow grouped: action aligns under the prompt text (2-cell gutter, no spinner)", () => {
+test("formatRow grouped: action line is indented to leadW + 2-cell gutter (under win, not under ctx slot)", () => {
+  // With the ctx slot added to lineA, the prompt text sits at leadW + ctxCellW + promptGlyphW;
+  // lineB stays anchored at leadW + 2 (the no-spinner gutter under win), per the design
+  // requirement that lineB's indent must stay under win, not under the ctx slot.
   const lines = formatRow(row({ state: "busy", doing: "Bash  run suite", prompt: "fix the bug" }), false, 80, true); // no spinner
   const p = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
-  // code-point columns: the busy gutter glyph is a surrogate pair, so String.indexOf
-  // (UTF-16 units) would put the prompt one unit right of the space-padded action line.
-  const promptCol = col(p(lines[0]), "fix the bug");
   const actionCol = col(p(lines[1]), "Bash  run suite");
-  expect(promptCol).toBeGreaterThan(0);
-  expect(actionCol).toBe(promptCol); // action text sits directly under the prompt text
+  // leadW = STATE_W(10) + marker(2) + nest(2) + win("w1  "=4) = 18; gutter = 2 → action at 20.
+  expect(actionCol).toBe(20);
 });
 
 test("formatRow grouped + selected: busy with prompt → both lines bold-cyan, marker on the lead line", () => {
@@ -819,6 +819,27 @@ describe("formatCtxSlot", () => {
     expect(formatCtxSlot(8)).toBe("  8%");
     expect(formatCtxSlot(48)).toBe(" 48%");
     expect(formatCtxSlot(100)).toBe("100%");
+  });
+});
+
+describe("formatRow context slot (grouped child)", () => {
+  test("a grouped child shows its own % after the w<n> tag, colored by band", () => {
+    const [l1] = formatRow(flatRow({ windowIndex: "2", ctxPct: 72, ctxBand: "red" }), false, 80, true);
+    expect(l1).toContain("w2");
+    expect(l1).toContain("72%");
+    expect(l1).toContain("\x1b[31m"); // red band
+  });
+
+  test("a selected grouped child omits the band color", () => {
+    const [l1] = formatRow(flatRow({ windowIndex: "2", ctxPct: 72, ctxBand: "red" }), true, 80, true);
+    expect(l1).toContain("72%");
+    expect(l1).not.toContain("\x1b[31m");
+    expect(l1).toContain("\x1b[1;36m"); // selection cyan
+  });
+
+  test("null ctxPct on a grouped child renders the blank slot", () => {
+    const [l1] = formatRow(flatRow({ windowIndex: "2", ctxPct: null, ctxBand: "dim" }), false, 80, true);
+    expect(l1).not.toContain("%");
   });
 });
 
