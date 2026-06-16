@@ -321,7 +321,7 @@ test("buildDisplay: a multi-pane session gets a header then grouped children", (
     row({ session: "bp#710", paneId: "%2", windowIndex: "2", state: "busy" }),
   ];
   const d = buildDisplay(rows);
-  expect(d[0]).toEqual({ kind: "header", session: "bp#710", count: 2, busy: 1, waiting: 0, git: null });
+  expect(d[0]).toEqual({ kind: "header", session: "bp#710", count: 2, busy: 1, waiting: 0, git: null, pr: null });
   expect(d[1]).toMatchObject({ kind: "row", grouped: true });
   expect(d[2]).toMatchObject({ kind: "row", grouped: true });
   expect((d[1] as { row: Row }).row.paneId).toBe("%1"); // window order preserved

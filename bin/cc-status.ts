@@ -11,8 +11,12 @@ import {
   type CtxBand,
   formatElapsed,
   formatGitState,
+  formatPrState,
   gitState,
   type GitState,
+  prState,
+  repoSlug,
+  type PrState,
   newestJsonl,
   newestTranscriptMtime,
   parseTranscriptTail,
@@ -52,6 +56,7 @@ export interface Row {
   ephemeral: boolean; // cc-status-spawned auto-close window; renders a ghost marker
   path: string; // pane cwd; searched by the / filter, otherwise display-agnostic
   git?: GitState | null; // worktree git status, set in refresh() from the cache; undefined/null = none
+  pr?: PrState | null; // worktree open-PR CI status, set in refresh() from the cache; undefined/null = none
   ctxPct: number | null; // context-window usage %, set in refresh() from the transcript; null = blank
   ctxBand: CtxBand; // color band for ctxPct (dim when null)
 }
@@ -181,6 +186,7 @@ const FRESH_GLYPH = GLYPHS.state.fresh; // STATE glyph for a freshly-idle ("just
 const IDLE_GLYPH = GLYPHS.state.idle; // STATE glyph for a normal (settled) idle row
 const SCROLLOFF = 1; // viewport: keep this many context rows past the cursor before scrolling
 const GIT_REFRESH_MS = 10_000; // git status is swept at most this often, off the render path
+const PR_REFRESH_MS = 30_000; // PR/CI status swept at most this often (network; slower than git)
 const SPIN_FRAMES = GLYPHS.spinner; // braille loading spinner frames
 const SPIN_MS = 120; // spinner animation cadence (the 1s refresh tick is too slow to read as motion)
 
@@ -496,7 +502,7 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
 }
 
 export type DisplayLine =
-  | { kind: "header"; session: string; count: number; busy: number; waiting: number; git?: GitState | null }
+  | { kind: "header"; session: string; count: number; busy: number; waiting: number; git?: GitState | null; pr?: PrState | null }
   | { kind: "row"; row: Row; grouped: boolean };
 
 /**
@@ -522,6 +528,7 @@ export function buildDisplay(rows: Row[]): DisplayLine[] {
         busy: group.filter((r) => r.state === "busy").length,
         waiting: group.filter((r) => r.state === "waiting").length,
         git: group[0].git ?? null, // all panes share one worktree → one git status
+        pr: group[0].pr ?? null, // ...and one PR/CI status
       });
       for (const r of group) out.push({ kind: "row", row: r, grouped: true });
     }
@@ -912,6 +919,9 @@ const state = {
   gitCache: new Map<string, GitState | null>(), // GitState is imported in Task 5
   gitSweepAt: 0, // epoch ms of the last git sweep
   gitSweeping: false, // a sweep is in flight (prevents overlap)
+  prCache: new Map<string, PrState | null>(), // worktree path → open-PR CI status (or null)
+  prSweepAt: 0, // epoch ms of the last PR sweep
+  prSweeping: false, // a PR sweep is in flight (prevents overlap)
 };
 
 const OUT = process.stdout;
@@ -1043,6 +1053,38 @@ async function sweepGit(now: number, paths: string[]): Promise<void> {
   render();
 }
 
+/**
+ * Refresh the PR/CI cache for the given worktree paths, at most once per
+ * PR_REFRESH_MS and never overlapping. Reads the git cache (populated by sweepGit)
+ * for each path's branch/upstream/origin; only spends a `gh` call when the worktree
+ * has a pushed branch on a github.com origin — otherwise the entry is null (blank)
+ * with no network call. Runs off the render path; repaints when done. Prunes
+ * entries for vanished paths.
+ */
+async function sweepPr(now: number, paths: string[]): Promise<void> {
+  if (state.prSweeping || now - state.prSweepAt < PR_REFRESH_MS) return;
+  state.prSweeping = true;
+  state.prSweepAt = now;
+  try {
+    await Promise.all(
+      paths.map(async (p) => {
+        const g = state.gitCache.get(p);
+        const slug = g ? repoSlug(g.originUrl) : null;
+        if (!g || !g.hasUpstream || !g.branch || !slug) {
+          state.prCache.set(p, null); // can't have a resolvable PR → blank, no gh call
+          return;
+        }
+        state.prCache.set(p, await prState(g.branch, slug));
+      }),
+    );
+    const live = new Set(paths);
+    for (const k of [...state.prCache.keys()]) if (!live.has(k)) state.prCache.delete(k);
+  } finally {
+    state.prSweeping = false;
+  }
+  render();
+}
+
 async function refresh(): Promise<void> {
   state.flash = ""; // clear last tick's flash (it showed for ~one refresh cycle)
   const panes = await claudePanes();
@@ -1129,6 +1171,8 @@ async function refresh(): Promise<void> {
 
   for (const r of state.rows) r.git = state.gitCache.get(paneCwd.get(r.paneId) ?? "") ?? null;
   void sweepGit(now, [...new Set(panes.map((p) => p.path))]);
+  for (const r of state.rows) r.pr = state.prCache.get(paneCwd.get(r.paneId) ?? "") ?? null;
+  void sweepPr(now, [...new Set(panes.map((p) => p.path))]);
 
   if (state.mode === "list" || state.mode === "filter") reparkCursor();
   render();
