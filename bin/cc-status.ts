@@ -309,7 +309,9 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
     const marker = selected ? `${GLYPHS.marker} ` : "  ";
     const nest = "  "; // 1 tab: nest the child under its session-group header
     const win = "w" + r.windowIndex + "  ";
-    const ctxCell = CTX_GAP + formatCtxSlot(r.ctxPct); // reserved slot (2-cell gap + 4-cell %) after the w<n> tag
+    // reserved slot after the w<n> tag: 2-cell gap + 4-cell % + 2-cell gap, so the
+    // % never butts against the inline doing/prompt text that follows on this line.
+    const ctxCell = CTX_GAP + formatCtxSlot(r.ctxPct) + CTX_GAP;
     const ctxCellW = [...ctxCell].length;
     const elapsedCell = r.timer ? "  " + r.timer : "";
     const elapsedW = [...elapsedCell].length;
@@ -340,6 +342,7 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
 
   const lead = stateCell(r.state, r.fresh); // fixed-width STATE column at col 0
   const marker = selected ? `${GLYPHS.marker} ` : "  ";
+  const markerW = [...marker].length;
   const branch = formatBranch(r.git?.branch);
   const git = r.git ? formatGitState(r.git) : "";
   // Variant C: elapsed moves OFF line 1 (only branch + git stay) and pairs with the
@@ -347,15 +350,16 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   const metrics = [branch, git].filter(Boolean).join("  ");
   const metricsCell = metrics ? "  " + metrics : ""; // 2-space min gap from the label
   const metricsW = [...metricsCell].length;
-  // Context-usage slot sits between the label and the metrics cluster, always
-  // reserved (blank when unknown) so the column stays aligned down the list.
-  const ctxCell = CTX_GAP + formatCtxSlot(r.ctxPct);
-  const ctxCellW = [...ctxCell].length; // CTX_GAP + CTX_SLOT_W
-  const markerW = [...marker].length;
-  const lblBudget = Math.max(1, cols - STATE_W - markerW - ctxCellW - metricsW);
-  const ident = fitSessionLabel(r.label, lblBudget);
-  const l1plain = truncate(lead + marker + ident + ctxCell + metricsCell, cols);
-  const ctxStart = STATE_W + markerW + [...ident].length + CTX_GAP.length; // start of the 4-cell slot
+  // Context-usage slot hugs the session name on the LEFT: "<name>  <pct>", always
+  // reserved (blank when unknown). The name is its natural width (not padded to fill
+  // the row), so the % sits right beside it; trailing space then flush-rights the
+  // metrics cluster. CTX_GAP separates name↔slot; CTX_SLOT_W is the 4-cell %.
+  const ctxW = CTX_GAP.length + CTX_SLOT_W;
+  const nameBudget = Math.max(1, cols - STATE_W - markerW - ctxW - metricsW);
+  const name = fitSessionLabel(r.label, nameBudget).trimEnd(); // natural width (truncated only if huge)
+  const left = lead + marker + name + CTX_GAP + formatCtxSlot(r.ctxPct);
+  const l1plain = truncate(fit(left, Math.max(0, cols - metricsW)) + metricsCell, cols);
+  const ctxStart = STATE_W + markerW + [...name].length + CTX_GAP.length; // start of the 4-cell slot
   const ctxAnsi = r.ctxPct == null ? "" : ctxColor(r.ctxBand);
   const l1 = selected
     ? `\x1b[1;36m${l1plain}\x1b[0m`

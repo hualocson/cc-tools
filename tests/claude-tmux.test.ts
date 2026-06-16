@@ -1149,11 +1149,9 @@ test("cleanPrompt: empty / no extractable text → ''", () => {
 });
 
 describe("modelWindow", () => {
-  test("defaults unknown / null model to 200k", () => {
-    expect(modelWindow(null)).toBe(200_000);
-    expect(modelWindow("claude-opus-4-8")).toBe(200_000);
-  });
-  test("a model id carrying the [1m] suffix is a 1M window", () => {
+  test("defaults unknown / null / current models to the 1M window", () => {
+    expect(modelWindow(null)).toBe(1_000_000);
+    expect(modelWindow("claude-opus-4-8")).toBe(1_000_000);
     expect(modelWindow("claude-sonnet-4-6[1m]")).toBe(1_000_000);
   });
 });
@@ -1163,15 +1161,13 @@ describe("ctxPct", () => {
     expect(ctxPct(0, "claude-opus-4-8")).toBeNull();
     expect(ctxPct(-5, "claude-opus-4-8")).toBeNull();
   });
-  test("rounds the share of a 200k window", () => {
-    expect(ctxPct(100_000, "claude-opus-4-8")).toBe(50);
-    expect(ctxPct(96_500, "claude-opus-4-8")).toBe(48); // 48.25 → 48
-  });
-  test("uses the 1M denominator for a [1m] model", () => {
-    expect(ctxPct(100_000, "claude-sonnet-4-6[1m]")).toBe(10);
+  test("rounds the share of the 1M window", () => {
+    expect(ctxPct(100_000, "claude-opus-4-8")).toBe(10);
+    expect(ctxPct(205_000, "claude-opus-4-8")).toBe(21); // 20.5 → 21 (a live ~205k session)
+    expect(ctxPct(96_500, "claude-opus-4-8")).toBe(10); // 9.65 → 10
   });
   test("clamps over-full to 100", () => {
-    expect(ctxPct(500_000, "claude-opus-4-8")).toBe(100);
+    expect(ctxPct(1_500_000, "claude-opus-4-8")).toBe(100);
   });
 });
 

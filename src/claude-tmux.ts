@@ -46,16 +46,20 @@ export function formatGitState(g: GitState): string {
 /** Display color band for a context-usage %, by the design's graduated thresholds. */
 export type CtxBand = "dim" | "yellow" | "red" | "redBold";
 
-const DEFAULT_CONTEXT_WINDOW = 200_000;
-const BIG_CONTEXT_WINDOW = 1_000_000;
+const DEFAULT_CONTEXT_WINDOW = 1_000_000;
+const SMALL_CONTEXT_WINDOW = 200_000;
+// Model ids that still use the legacy 200k window. Current models default to ~1M
+// (verified: a live claude-opus-4-8 session sits past 200k tokens without
+// compacting), so the DEFAULT is 1M; list any tighter-window model ids here.
+const SMALL_WINDOW_MODELS = new Set<string>([]);
 
 /**
- * Raw context-window size for a model id. Claude Code tags the 1M-context beta
- * by suffixing the model id with `[1m]` in the transcript's usage; everything
- * else (and an unknown/null id) uses the standard 200k window. Pure.
+ * Raw context-window size for a model id. Defaults to ~1M (what current models
+ * ship), dropping to 200k only for ids listed in SMALL_WINDOW_MODELS. An
+ * unknown/null id gets the 1M default. Pure.
  */
 export function modelWindow(model: string | null): number {
-  return model && model.includes("[1m]") ? BIG_CONTEXT_WINDOW : DEFAULT_CONTEXT_WINDOW;
+  return model && SMALL_WINDOW_MODELS.has(model) ? SMALL_CONTEXT_WINDOW : DEFAULT_CONTEXT_WINDOW;
 }
 
 /**
