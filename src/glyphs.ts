@@ -25,7 +25,7 @@ export const GLYPHS = {
 
   // Row chrome.
   marker: "\u{F0A4}", // Nerd Font PUA  selection marker
-  ephemeral: "\u{F04C7}", // Nerd Font PUA (nf-md-ghost)  cc-status-spawned auto-close session
+  ephemeral: "\u{EEFE}", // Nerd Font PUA  cc-status-spawned auto-close session marker
   prompt: "\u{EDC5}", // Nerd Font PUA  user/prompt glyph, shown before a gap prompt
   context: "\u{F487}", // Nerd Font PUA  context-window usage prefix, before the pct
   scrollUp: "▲", // U+25B2  more rows above
