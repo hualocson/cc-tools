@@ -332,7 +332,7 @@ function styleRow1(
  *     was told to do" above "what it's doing right now".
  *   - otherwise → ONE line: the action (transcript `doing`, falling back to pane title)
  *     + " (you)", with elapsed flush-right and the busy spinner prefixed.
- * A GROUPED child mirrors this one nest-tab in, prefixed with a "w<n>" tag instead of
+ * A GROUPED child mirrors this one nest-tab in, prefixed with a "[w<n>]" tag instead of
  * the SESSION label: one line normally, two lines (prompt then spinner+action) while
  * busy-with-a-prompt. The STATE column carries the state color (blue busy, bold-yellow
  * waiting, green fresh-idle) and doing-lines dim; selection adds a background stripe
@@ -361,14 +361,16 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
     selected ? highlightRow(`\x1b[2m${fit(s, cols)}\x1b[0m`) : `\x1b[2m${s}\x1b[0m`;
 
   // A grouped child nests one tab past the SESSION column under its session header,
-  // tagged "w<n>"; git/branch live on the header, omitted here.
+  // tagged "[w<n>]"; git/branch live on the header, omitted here.
   if (grouped) {
     const lead = stateCell(r.state, r.fresh); // fixed-width STATE column at col 0
     const marker = selected ? `${GLYPHS.marker} ` : "  ";
-    const nest = "  "; // 1 tab: nest the child under its session-group header
-    // no trailing pad: CTX_GAP below gives the single gap to the slot. A ghost
-    // prefixes the tag for a cc-status-spawned auto-close window.
-    const win = (r.ephemeral ? GLYPHS.ephemeral + " " : "") + "w" + r.windowIndex;
+    // 1-tab nest under the session-group header. For a cc-status-spawned auto-close
+    // window the ghost rides IN this existing 2-cell tab (ghost + space) instead of
+    // the two spaces — same width either way, so ephemeral and plain siblings keep
+    // their ctx/doing columns aligned with no extra indent.
+    const nest = r.ephemeral ? GLYPHS.ephemeral + " " : "  ";
+    const win = `[w${r.windowIndex}]`; // bracketed window tag
     // reserved slot after the w<n> tag: 2-cell gap + 4-cell % + 2-cell gap, so the
     // % never butts against the inline doing/prompt text that follows on this line.
     const ctxCell = CTX_GAP + formatCtxSlot(r.ctxPct) + CTX_GAP;

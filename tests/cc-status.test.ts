@@ -256,7 +256,7 @@ test("formatRow grouped: child shows window index under the gutter, no session n
   const [l1] = formatRow(row({ windowIndex: "2", state: "busy", timer: "53s" }), false, 80, true);
   const plain = l1.replace(/\x1b\[[0-9;]*m/g, "");
   expect(plain.startsWith(`${GLYPHS.state.busy} busy`)).toBe(true); // STATE column at the left edge
-  expect(col(plain, "w2")).toBe(14); // window id nested 1 tab (2 spaces) past the SESSION column (code points: busy gutter glyph is a surrogate pair)
+  expect(col(plain, "w2")).toBe(15); // nested 1 tab past the SESSION column, then the "[" of "[w2]" (code points: busy gutter glyph is a surrogate pair)
   expect(l1).toContain("53s");
   expect(l1).not.toContain("bp#710"); // the session name lives in the header
 });
@@ -266,7 +266,7 @@ test("formatRow grouped + selected: background stripe with the marker on the chi
   expect(l1).toContain(SELECT_BG);
   const plain = l1.replace(/\x1b\[[0-9;]*m/g, "");
   expect(plain).toContain(GLYPHS.marker); // selection marker in the gutter
-  expect(col(plain, "w1")).toBe(14); // nested 1 tab past the SESSION column (code points: idle gutter glyph is a surrogate pair)
+  expect(col(plain, "w1")).toBe(15); // nested 1 tab past the SESSION column, then the "[" of "[w1]" (code points: idle gutter glyph is a surrogate pair)
   expect(l1.endsWith("\x1b[0m")).toBe(true);
 });
 
