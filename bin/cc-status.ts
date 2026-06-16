@@ -308,7 +308,7 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
     const lead = stateCell(r.state, r.fresh); // fixed-width STATE column at col 0
     const marker = selected ? `${GLYPHS.marker} ` : "  ";
     const nest = "  "; // 1 tab: nest the child under its session-group header
-    const win = "w" + r.windowIndex + "  ";
+    const win = "w" + r.windowIndex; // no trailing pad: CTX_GAP below gives the single gap to the slot
     // reserved slot after the w<n> tag: 2-cell gap + 4-cell % + 2-cell gap, so the
     // % never butts against the inline doing/prompt text that follows on this line.
     const ctxCell = CTX_GAP + formatCtxSlot(r.ctxPct) + CTX_GAP;
