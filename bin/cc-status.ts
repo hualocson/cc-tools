@@ -148,11 +148,9 @@ export function fishPath(path: string, home: string): string {
  */
 export function spawnPopupArgs(tmpPath: string, session: string, cwd: string): string[] {
   // Header: blank line, "<session>  <cwd>" (session bold, cwd dim), a dim hint, then
-  // a blue prompt glyph on its own line so typed text echoes cleanly after it.
+  // a "Name: " prompt on its own line so typed text echoes cleanly after it.
   const header =
-    'printf "\\n  \\033[1m%s\\033[0m  \\033[2m%s\\033[0m\\n  \\033[2mEnter launch · ^C cancel\\033[0m\\n\\n  \\033[34m' +
-    GLYPHS.prompt +
-    '\\033[0m " "$2" "$3"; ';
+    'printf "\\n  \\033[1m%s\\033[0m  \\033[2m%s\\033[0m\\n  \\033[2mEnter launch · ^C cancel\\033[0m\\n\\n  Name: " "$2" "$3"; ';
   const read =
     'n=""; ' +
     'e=$(printf "\\033"); x=$(printf "\\003"); d=$(printf "\\177"); cr=$(printf "\\r"); nl=$(printf "\\nx"); nl=${nl%x}; ' +
