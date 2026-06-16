@@ -55,6 +55,31 @@ swapped for `U+F0AC4`/`U+F0A4F`: a one-cell glyph is two UTF-16 units. Fix was a
 indexing. Production code was already correct because it pads via `fit`/`[...]`. See
 commit `94728a5`.
 
+**Under the Kitty keyboard protocol / xterm `modifyOtherKeys`, `Ctrl`+<letter> arrives
+as an unparsed CSI sequence — Bun's readline reports `name:"undefined"`, `ctrl:false`,
+no `str` — so naive `key.ctrl && key.name === "j"` checks silently miss.** Ghostty (and
+other modern terminals) send `Ctrl-J` as `ESC[106;5u` (Kitty: `CSI codepoint;mods u`,
+mods = `1 + bitmask`, Ctrl = `&4`) or `ESC[27;5;106~` (modifyOtherKeys), not the C0
+byte `0x0a`. Plain keys and arrows still parse, so typing works while Ctrl-combos
+appear dead. Fix: a pure `decodeKey()` that normalizes both forms back to
+`{name, ctrl}` at the top of the key handler; legacy control bytes pass through. See
+commit `a9c8b2f`.
+
+**A tmux-side key plugin can swallow a TUI's keys before they reach the app — check
+`tmux list-keys -T root <key>` before debugging the program.** cc-status's `Ctrl-j/k`
+filter navigation did nothing because vim-tmux-navigator binds `C-h/j/k/l` in the root
+table and only forwards them to processes whose `ps -o comm` matches `vim|view|fzf`;
+cc-status is a `bun` process (and `process.title` can't change `ps comm` on macOS), so
+tmux ran `select-pane` instead. No app-side decode can recover a key tmux never
+delivers. Resolved outside the repo by setting `@vim_navigator_check` to also return
+true when `#{window_name}` is the popup's pinned name (`cc-status`), so the navigator
+forwards the keys there and behaves normally elsewhere.
+
+**A persistent helper session masks code changes during development.** cc-status's
+`prefix + u` popup runs `tmux new-session -A -s _ccstatus 'cc-status --popup'`; the `-A`
+re-attaches to the long-lived process, so edits to `bin/cc-status.ts` look like no-ops
+until `tmux kill-session -t _ccstatus` forces the next launch to load fresh on-disk code.
+
 ## Bun
 
 **A file created via an editor Write has no execute bit**, so a symlinked CLI
