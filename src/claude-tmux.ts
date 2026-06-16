@@ -30,6 +30,8 @@ export interface GitState {
   dirty: number; // count of `git status --porcelain` entries (staged + unstaged + untracked)
   ahead: number; // commits on HEAD not in the base branch (main/master)
   behind: number; // commits on the base branch not in HEAD
+  hasUpstream: boolean; // an origin/<branch> tracking ref exists (gates the PR sweep)
+  originUrl: string | null; // `git remote get-url origin`, or null when no origin
 }
 
 /**
@@ -181,7 +183,16 @@ export async function gitState(path: string): Promise<GitState | null> {
       ahead = Number.isFinite(a) ? a : 0;
     }
   }
-  return { branch, dirty, ahead, behind };
+
+  // Cheap local gate fields for the PR sweep: does origin/<branch> exist, and what
+  // is origin's URL. Both are local git calls — no network.
+  const hasUpstream =
+    branch !== null &&
+    (await run(["git", "-C", path, "rev-parse", "--verify", "--quiet", `origin/${branch}`])) !== null;
+  const originUrlRaw = await run(["git", "-C", path, "remote", "get-url", "origin"]);
+  const originUrl = originUrlRaw && originUrlRaw.trim() ? originUrlRaw.trim() : null;
+
+  return { branch, dirty, ahead, behind, hasUpstream, originUrl };
 }
 
 /** A user-facing error: tools print its message with their name and exit 1. */
