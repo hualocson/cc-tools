@@ -748,7 +748,7 @@ const HELP = `cc-status — live monitor + control center for Claude tmux sessio
 
 In the monitor:
   ↑/↓ or k/j   move the selection
-  /            fuzzy-filter the list (Ctrl-J/K move · ↵ jump · Esc clear)
+  /            fuzzy-filter the list (Ctrl-J/K move · ↵ jump · Ctrl-/ or Esc clear)
   Enter        switch the tmux client to the selected pane
   m            compose a message to it (Enter = newline, Ctrl-D = send, Esc = cancel)
   q / Ctrl-C   quit
@@ -1110,7 +1110,9 @@ function onKey(
     }
   } else if (state.mode === "filter") {
     if (ctrl && name === "c") return shutdown(0);
-    if (name === "escape") {
+    // Ctrl+/ reaches the app as the byte 0x1f (US); caught here before the
+    // printable branch so it isn't typed into the query. Esc still works too.
+    if (name === "escape" || key.sequence === "\x1f") {
       state.mode = "list";
       state.query = "";
     } else if (name === "return") {
