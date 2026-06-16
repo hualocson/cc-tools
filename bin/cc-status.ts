@@ -66,6 +66,26 @@ const IDLE_COARSE_AFTER_MS = 10 * 60_000; // ≥ this: drop seconds from the ela
 const FRESH_COLOR = "\x1b[32m"; // green — STATE-column color for a freshly-idle ("just finished") row
 const BUSY_COLOR = "\x1b[34m"; // blue — STATE-column color for an actively-working row
 
+// Cursor-row highlight. Selection is shown on the BACKGROUND channel so the
+// foreground state colors (STATE glyph, ctx band, dim metrics) survive under the
+// cursor — a waiting row stays yellow, a busy row stays blue, on a gray stripe.
+// Catppuccin Surface1 (#45475a) via truecolor — the palette's canonical selection
+// shade, a calm blue-slate that reads in dark mode without washing out the state
+// colors. Needs a truecolor terminal. Exported so tests assert the constant.
+export const SELECT_BG = "\x1b[48;2;69;71;90m";
+
+/**
+ * Wrap a full-width, already-styled line in the selection background. `\x1b[0m`
+ * resets ALL attributes (background included), so re-assert SELECT_BG after every
+ * internal reset — otherwise each foreground close would punch a hole in the
+ * stripe. The re-assert sits between escapes (zero printed cells in the gap), so
+ * the highlight stays solid while the foreground colors reset and repaint beneath
+ * it. Caller guarantees `line` already spans the full terminal width. Pure.
+ */
+function highlightRow(line: string): string {
+  return SELECT_BG + line.replaceAll("\x1b[0m", "\x1b[0m" + SELECT_BG) + "\x1b[0m";
+}
+
 // Context-usage column: a fixed 6-cell slot — the GLYPHS.context icon + a space +
 // up to "100%" — rendered just after the session name/tag. Color is graded by band
 // (see ctxBand in the library). Blank (no icon) until a pane reports usage.
@@ -282,8 +302,10 @@ function styleRow1(
  *     + " (you)", with elapsed flush-right and the busy spinner prefixed.
  * A GROUPED child mirrors this one nest-tab in, prefixed with a "w<n>" tag instead of
  * the SESSION label: one line normally, two lines (prompt then spinner+action) while
- * busy-with-a-prompt. Selection wins (bold-cyan); else the STATE column carries the
- * state color (blue busy, bold-yellow waiting, green fresh-idle), doing-lines dim. Pure.
+ * busy-with-a-prompt. The STATE column carries the state color (blue busy, bold-yellow
+ * waiting, green fresh-idle) and doing-lines dim; selection adds a background stripe
+ * (SELECT_BG) ACROSS those colors — a cursored row keeps its state color, gaining a
+ * gray highlight rather than being recolored. Pure.
  */
 export function formatRow(r: Row, selected: boolean, cols: number, grouped = false, spinner = ""): string[] {
   const you = r.isSelf ? " (you)" : "";
@@ -300,7 +322,11 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   // than the stale prior action or the title — the agent has the prompt but
   // hasn't produced its first action yet.
   const liveAction = r.doing ? r.doing + you : "Thinking…";
-  const dimOrCyan = (s: string) => (selected ? `\x1b[1;36m${s}\x1b[0m` : `\x1b[2m${s}\x1b[0m`);
+  // Doing-lines stay dim; selection adds the background stripe (text stays dim on
+  // it). fit(s, cols) pads the under-prompt action lines — the only doing-lines not
+  // already full width — so the stripe fills the whole row.
+  const dimOrSel = (s: string) =>
+    selected ? highlightRow(`\x1b[2m${fit(s, cols)}\x1b[0m`) : `\x1b[2m${s}\x1b[0m`;
 
   // A grouped child nests one tab past the SESSION column under its session header,
   // tagged "w<n>"; git/branch live on the header, omitted here.
@@ -318,14 +344,16 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
     const leadW = STATE_W + [...marker].length + nest.length + [...win].length;
     const ctxStart = leadW + CTX_GAP.length; // slot starts after the 2-space gap
     const ctxAnsi = r.ctxPct == null ? "" : ctxColor(r.ctxBand);
-    const styleLead = (s: string) =>
-      selected
-        ? `\x1b[1;36m${s}\x1b[0m`
-        : styleRow1(s, stateColor(r.state, r.fresh), STATE_W, elapsedW, {
-            start: ctxStart,
-            width: CTX_SLOT_W,
-            ansi: ctxAnsi,
-          });
+    // Always style the lead with its state/ctx colors; selection adds the
+    // background stripe on top so those foreground colors survive under the cursor.
+    const styleLead = (s: string) => {
+      const styled = styleRow1(s, stateColor(r.state, r.fresh), STATE_W, elapsedW, {
+        start: ctxStart,
+        width: CTX_SLOT_W,
+        ansi: ctxAnsi,
+      });
+      return selected ? highlightRow(styled) : styled;
+    };
     if (showPrompt) {
       const budget = Math.max(1, cols - leadW - ctxCellW - elapsedW);
       const lineA = truncate(lead + marker + nest + win + ctxCell + fit(promptText, budget) + elapsedCell, cols);
@@ -333,7 +361,7 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
       // the ctx slot on lineA, so indent by leadW + ctxCellW (then the 2-cell
       // spinner gutter). (spin || "  ") keeps the gutter even on an empty-spinner frame.
       const lineB = truncate(" ".repeat(leadW + ctxCellW) + (spin || "  ") + liveAction, cols);
-      return [styleLead(lineA), dimOrCyan(lineB)];
+      return [styleLead(lineA), dimOrSel(lineB)];
     }
     const budget = Math.max(1, cols - leadW - ctxCellW - spinW - elapsedW);
     const plain = truncate(lead + marker + nest + win + ctxCell + spin + fit(actionText, budget) + elapsedCell, cols);
@@ -361,13 +389,14 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   const l1plain = truncate(fit(left, Math.max(0, cols - metricsW)) + metricsCell, cols);
   const ctxStart = STATE_W + markerW + [...name].length + CTX_GAP.length; // start of the 4-cell slot
   const ctxAnsi = r.ctxPct == null ? "" : ctxColor(r.ctxBand);
-  const l1 = selected
-    ? `\x1b[1;36m${l1plain}\x1b[0m`
-    : styleRow1(l1plain, stateColor(r.state, r.fresh), STATE_W, metricsW, {
-        start: ctxStart,
-        width: CTX_SLOT_W,
-        ansi: ctxAnsi,
-      });
+  // Always style line 1 with its state/ctx colors; selection adds the background
+  // stripe on top so those foreground colors survive under the cursor.
+  const l1styled = styleRow1(l1plain, stateColor(r.state, r.fresh), STATE_W, metricsW, {
+    start: ctxStart,
+    width: CTX_SLOT_W,
+    ansi: ctxAnsi,
+  });
+  const l1 = selected ? highlightRow(l1styled) : l1styled;
 
   const elapsedCell = r.timer ? "  " + r.timer : "";
   const elapsedW = [...elapsedCell].length;
@@ -379,12 +408,12 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
     // Line 3: the spinner + live agent action (no elapsed — it pairs with the prompt).
     // (spin || "  ") keeps a 2-cell gutter so the action aligns under the prompt text.
     const actionPlain = truncate(" ".repeat(NAME_COL) + (spin || "  ") + liveAction, cols);
-    return [l1, dimOrCyan(promptPlain), dimOrCyan(actionPlain)];
+    return [l1, dimOrSel(promptPlain), dimOrSel(actionPlain)];
   }
   // Single doing-line: spinner + action, elapsed flush-right.
   const doingBudget = Math.max(0, cols - NAME_COL - spinW - elapsedW);
   const l2plain = truncate(" ".repeat(NAME_COL) + spin + fit(actionText, doingBudget) + elapsedCell, cols);
-  return [l1, dimOrCyan(l2plain)];
+  return [l1, dimOrSel(l2plain)];
 }
 
 export type DisplayLine =

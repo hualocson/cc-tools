@@ -19,6 +19,7 @@ import {
   fuzzyScore,
   filterRows,
   decodeKey,
+  SELECT_BG,
   type DisplayLine,
   type Row,
 } from "../bin/cc-status.ts";
@@ -51,13 +52,13 @@ const row = (over: Partial<Row> = {}): Row => ({
   ...over,
 });
 
-test("formatRow: selected row is bold-cyan on both lines, marked", () => {
+test("formatRow: selected row carries the background stripe on both lines, marked", () => {
   const [l1, l2] = formatRow(row(), true, 80);
-  expect(l1).toContain("\x1b[1;36m"); // bold + cyan
+  expect(l1).toContain(SELECT_BG); // background highlight, not a foreground recolor
   expect(l1).toContain(`${GLYPHS.marker} `);
   expect(l1).toContain(GLYPHS.state.idle); // idle gutter glyph
   expect(l1).toContain("bp#710");
-  expect(l2).toContain("\x1b[1;36m"); // line 2 also cyan when selected
+  expect(l2).toContain(SELECT_BG); // line 2 also striped when selected
   expect(l1.endsWith("\x1b[0m")).toBe(true);
 });
 
@@ -90,13 +91,13 @@ test("formatRow: a busy row colors the gutter glyph blue, dims the metrics", () 
   const [l1] = formatRow(row({ state: "busy", timer: "53s", git: { dirty: 1, ahead: 0, behind: 0 } }), false, 80);
   expect(l1).toContain(`\x1b[34m${GLYPHS.state.busy}`); // blue wraps the leading gutter glyph
   expect(l1).toContain("\x1b[2m"); // git metrics cluster dimmed
-  expect(l1).not.toContain("\x1b[1;36m"); // not selected
+  expect(l1).not.toContain(SELECT_BG); // not selected → no background stripe
 });
 
-test("formatRow: a selected busy row is whole-line cyan, no blue", () => {
+test("formatRow: a selected busy row keeps its blue gutter under the stripe", () => {
   const [l1] = formatRow(row({ state: "busy", timer: "53s" }), true, 80);
-  expect(l1).toContain("\x1b[1;36m"); // bold cyan
-  expect(l1).not.toContain("\x1b[34m"); // blue never applied when selected
+  expect(l1).toContain(SELECT_BG); // background highlight marks the cursor
+  expect(l1).toContain("\x1b[34m"); // blue state color survives selection
 });
 
 test("formatRow: the calling session is tagged (you) on line 2", () => {
@@ -258,9 +259,9 @@ test("formatRow grouped: child shows window index under the gutter, no session n
   expect(l1).not.toContain("bp#710"); // the session name lives in the header
 });
 
-test("formatRow grouped + selected: bold-cyan with the marker on the child", () => {
+test("formatRow grouped + selected: background stripe with the marker on the child", () => {
   const [l1] = formatRow(row({ windowIndex: "1" }), true, 80, true);
-  expect(l1).toContain("\x1b[1;36m");
+  expect(l1).toContain(SELECT_BG);
   const plain = l1.replace(/\x1b\[[0-9;]*m/g, "");
   expect(plain).toContain(GLYPHS.marker); // selection marker in the gutter
   expect(col(plain, "w1")).toBe(14); // nested 1 tab past the SESSION column (code points: idle gutter glyph is a surrogate pair)
@@ -701,11 +702,11 @@ test("formatRow grouped: action aligns under the prompt text, even with the ctx 
   expect(actionCol).toBe(promptCol);
 });
 
-test("formatRow grouped + selected: busy with prompt → both lines bold-cyan, marker on the lead line", () => {
+test("formatRow grouped + selected: busy with prompt → both lines striped, marker on the lead line", () => {
   const lines = formatRow(row({ state: "busy", doing: "Bash  run suite", prompt: "fix the bug" }), true, 80, true, "X");
   expect(lines.length).toBe(2);
-  expect(lines[0]).toContain("\x1b[1;36m"); // bold cyan on the lead line
-  expect(lines[1]).toContain("\x1b[1;36m"); // and on the continuation line
+  expect(lines[0]).toContain(SELECT_BG); // stripe on the lead line
+  expect(lines[1]).toContain(SELECT_BG); // and on the continuation line
   const p0 = lines[0].replace(/\x1b\[[0-9;]*m/g, "");
   expect(p0).toContain(`${GLYPHS.marker} `); // selection marker on the lead line
   expect(p0).toContain("w1"); // window tag retained
@@ -831,11 +832,11 @@ describe("formatRow context slot (grouped child)", () => {
     expect(l1).toContain("\x1b[31m"); // red band
   });
 
-  test("a selected grouped child omits the band color", () => {
+  test("a selected grouped child keeps its band color under the stripe", () => {
     const [l1] = formatRow(flatRow({ windowIndex: "2", ctxPct: 72, ctxBand: "red" }), true, 80, true);
     expect(l1).toContain("72%");
-    expect(l1).not.toContain("\x1b[31m");
-    expect(l1).toContain("\x1b[1;36m"); // selection cyan
+    expect(l1).toContain("\x1b[31m"); // red band survives selection
+    expect(l1).toContain(SELECT_BG); // background stripe marks the cursor
   });
 
   test("null ctxPct on a grouped child renders the blank slot", () => {
@@ -856,11 +857,11 @@ describe("formatRow context slot", () => {
     expect(l1).not.toContain("%");
   });
 
-  test("a selected row omits the band color (selection wins)", () => {
+  test("a selected row keeps the band color under the stripe", () => {
     const [l1] = formatRow(flatRow({ ctxPct: 90, ctxBand: "redBold" }), true, 80);
     expect(l1).toContain("90%");
-    expect(l1).not.toContain("\x1b[1;31m"); // redBold band NOT applied under selection
-    expect(l1).toContain("\x1b[1;36m"); // selection cyan
+    expect(l1).toContain("\x1b[1;31m"); // redBold band survives selection
+    expect(l1).toContain(SELECT_BG); // background stripe marks the cursor
   });
 
   test("the slot reduces the label budget (long label truncates earlier)", () => {

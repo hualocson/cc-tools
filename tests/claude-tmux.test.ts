@@ -6,7 +6,7 @@ import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, for
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
-import { buildRows, formatRow, idleTimerText, isFresh, stateText, trackIdle, type Row } from "../bin/cc-status.ts";
+import { buildRows, formatRow, idleTimerText, isFresh, SELECT_BG, stateText, trackIdle, type Row } from "../bin/cc-status.ts";
 import { GLYPHS } from "../src/glyphs.ts";
 import { mergeHooks } from "../scripts/install.ts";
 
@@ -577,7 +577,7 @@ test("formatRow: a fresh idle row greens the gutter glyph, uses the fresh glyph"
   expect(l1).toContain(`\x1b[32m${GLYPHS.state.fresh}`); // green wraps the fresh gutter glyph
   expect(l1).not.toContain(GLYPHS.state.idle); // fresh glyph replaces the normal idle glyph
   expect(l1).toContain("\x1b[0m");
-  expect(l1).not.toContain("\x1b[1;36m"); // not selected
+  expect(l1).not.toContain(SELECT_BG); // not selected → no background stripe
 });
 
 test("formatRow: a quiet idle row (not fresh, no metrics) has no color on line 1", () => {
@@ -595,11 +595,11 @@ test("formatRow: a measured idle row dims the elapsed timer on line 2, glyph unc
   expect(l1).not.toContain("\x1b[32m"); // not fresh → no green glyph
 });
 
-test("formatRow: a selected fresh idle row is whole-line cyan, no green", () => {
+test("formatRow: a selected fresh idle row keeps its green gutter under the stripe", () => {
   const r: Row = { ...row("%1", "idle"), fresh: true, timer: null };
   const [l1] = formatRow(r, true, 80);
-  expect(l1).toContain("\x1b[1;36m"); // bold cyan
-  expect(l1).not.toContain("\x1b[32m"); // green never applied when selected
+  expect(l1).toContain(SELECT_BG); // background highlight marks the cursor
+  expect(l1).toContain("\x1b[32m"); // green fresh color survives selection
 });
 
 test("formatRow: a grouped fresh idle row greens the gutter glyph", () => {
