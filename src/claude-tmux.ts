@@ -120,6 +120,79 @@ export function isClaudeCmd(cmd: string): boolean {
   return /^[0-9]+\.[0-9]+\.[0-9]+$/.test(cmd);
 }
 
+/**
+ * Whether a full `ps` command line is a Claude Code process, by its argv0
+ * basename: a renamed Claude shows a bare version (`2.1.170`); a not-yet-renamed
+ * launch (the orchestrator's `zsh -l -c 'claude …'` wrapper) still shows `claude`.
+ * Pure — used to spot a Claude living below a shell-fronted pane.
+ */
+export function isClaudeProcess(command: string): boolean {
+  const arg0 = command.trim().split(/\s+/)[0] ?? "";
+  const base = arg0.slice(arg0.lastIndexOf("/") + 1);
+  return base === "claude" || isClaudeCmd(base);
+}
+
+/** Parse `ps -axo pid=,ppid=,command=` into a child index + command lookup. Pure. */
+export function parseProcTable(psOutput: string): {
+  children: Map<string, string[]>; // ppid -> child pids
+  cmdOf: Map<string, string>; // pid -> full command line
+} {
+  const children = new Map<string, string[]>();
+  const cmdOf = new Map<string, string>();
+  for (const line of psOutput.split("\n")) {
+    const m = line.match(/^\s*([0-9]+)\s+([0-9]+)\s+(.*)$/);
+    if (!m) continue;
+    const [, pid, ppid, cmd] = m;
+    cmdOf.set(pid, cmd);
+    const sib = children.get(ppid);
+    if (sib) sib.push(pid);
+    else children.set(ppid, [pid]);
+  }
+  return { children, cmdOf };
+}
+
+/**
+ * The subset of root pids that have a Claude process somewhere in their subtree
+ * (root included). The structural half of the discovery fallback: a pane whose
+ * foreground is a shell is still a live Claude pane if `claude` runs below it.
+ * Pure given a parsed table; BFS, cycle-guarded.
+ */
+export function findClaudeRoots(
+  roots: string[],
+  children: Map<string, string[]>,
+  cmdOf: Map<string, string>,
+): Set<string> {
+  const out = new Set<string>();
+  for (const root of roots) {
+    const stack = [root];
+    const seen = new Set<string>();
+    while (stack.length) {
+      const pid = stack.pop()!;
+      if (seen.has(pid)) continue;
+      seen.add(pid);
+      if (isClaudeProcess(cmdOf.get(pid) ?? "")) {
+        out.add(root);
+        break;
+      }
+      for (const c of children.get(pid) ?? []) stack.push(c);
+    }
+  }
+  return out;
+}
+
+/**
+ * Disk wrapper over findClaudeRoots: from a set of pane PIDs, those whose process
+ * subtree holds a live `claude`. One `ps` snapshot for the whole call (not per
+ * pane); empty set on no pids or when `ps` is unavailable.
+ */
+export async function panesWithClaudeChild(pids: string[]): Promise<Set<string>> {
+  if (pids.length === 0) return new Set();
+  const out = await run(["ps", "-axo", "pid=,ppid=,command="]);
+  if (out === null) return new Set();
+  const { children, cmdOf } = parseProcTable(out);
+  return findClaudeRoots(pids, children, cmdOf);
+}
+
 /** Every Claude pane on the local tmux server. The data spine for discovery. */
 export async function claudePanes(): Promise<Pane[]> {
   const fmt = [
@@ -132,15 +205,22 @@ export async function claudePanes(): Promise<Pane[]> {
     "#{@claude_state}", // pane option set by cc-hook; empty when unset
     "#{@claude_state_at}", // unix seconds; empty when unset
     "#{@claude_transcript}", // transcript path set by cc-hook; empty when unset
+    "#{pane_pid}", // pane's lead process; root of the descendant-scan fallback
   ].join("\t");
   const { stdout } = await tmux(["list-panes", "-a", "-F", fmt]);
   const panes: Pane[] = [];
+  // Panes whose foreground is a shell but that carry a hook/transcript stamp: a
+  // Claude launched via a wrapper (`zsh -l -c 'claude …'`) reports its shell, not
+  // a version, so isClaudeCmd misses it. Confirm with a descendant scan below —
+  // the stamp pre-filter keeps that ps walk to a handful of panes, and requiring
+  // a live `claude` child avoids resurrecting a pane whose stamp outlived Claude.
+  const candidates: Array<{ pane: Pane; pid: string }> = [];
   for (const line of stdout.split("\n")) {
     if (!line) continue;
-    const [session, paneId, cmd, title, path, windowIndex, hookState, hookAt, transcript] = line.split("\t");
-    if (!isClaudeCmd(cmd)) continue;
+    const [session, paneId, cmd, title, path, windowIndex, hookState, hookAt, transcript, panePid] =
+      line.split("\t");
     const atSec = Number(hookAt);
-    panes.push({
+    const pane: Pane = {
       session,
       paneId,
       cmd,
@@ -150,7 +230,16 @@ export async function claudePanes(): Promise<Pane[]> {
       hookState: hookState ? hookState : undefined,
       hookAt: hookAt && Number.isFinite(atSec) ? atSec * 1000 : null, // seconds → ms
       transcript: transcript ? transcript : undefined,
-    });
+    };
+    if (isClaudeCmd(cmd)) panes.push(pane);
+    else if (hookState || transcript) candidates.push({ pane, pid: panePid });
+  }
+
+  if (candidates.length > 0) {
+    const live = await panesWithClaudeChild(candidates.map((c) => c.pid));
+    for (const { pane, pid } of candidates) {
+      if (live.has(pid)) panes.push(pane); // a live claude below it; else a stale stamp — drop
+    }
   }
   return panes;
 }

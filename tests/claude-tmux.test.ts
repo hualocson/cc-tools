@@ -2,7 +2,7 @@
 // Creates throwaway tmux sessions (named cctest-*) and tears them down after.
 
 import { afterAll, expect, test } from "bun:test";
-import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isWaitingPrompt, newestJsonl, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, setPaneTranscript, transcriptPathFromEvent, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, emptyTailAcc, foldTail, accInfo, parseTailLine, parseTranscriptTail, cleanPrompt, type GitState, type Pane } from "../src/claude-tmux.ts";
+import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isClaudeProcess, parseProcTable, findClaudeRoots, isWaitingPrompt, newestJsonl, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, setPaneTranscript, transcriptPathFromEvent, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, emptyTailAcc, foldTail, accInfo, parseTailLine, parseTranscriptTail, cleanPrompt, type GitState, type Pane } from "../src/claude-tmux.ts";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
@@ -29,6 +29,55 @@ test("isClaudeCmd recognises version strings only", () => {
   expect(isClaudeCmd("2.1.170")).toBe(true);
   expect(isClaudeCmd("zsh")).toBe(false);
   expect(isClaudeCmd("")).toBe(false);
+});
+
+test("isClaudeProcess: matches `claude` and renamed-version argv0, rejects shells", () => {
+  expect(isClaudeProcess("claude --dangerously-skip-permissions --name x")).toBe(true);
+  expect(isClaudeProcess("/opt/homebrew/bin/claude --foo")).toBe(true); // path-prefixed
+  expect(isClaudeProcess("2.1.170 --name x")).toBe(true); // process.title rename
+  expect(isClaudeProcess("zsh -l -c claude")).toBe(false); // wrapper shell, not the claude itself
+  expect(isClaudeProcess("node")).toBe(false);
+  expect(isClaudeProcess("")).toBe(false);
+});
+
+test("parseProcTable: indexes children and command by pid", () => {
+  const { children, cmdOf } = parseProcTable(
+    "  99991 2847 zsh -l -c claude\n99996 99991 claude --name x\n  100 1 launchd",
+  );
+  expect(children.get("99991")).toEqual(["99996"]);
+  expect(children.get("2847")).toEqual(["99991"]);
+  expect(cmdOf.get("99996")).toBe("claude --name x");
+});
+
+test("findClaudeRoots: a wrapper shell with a claude descendant is included, shell-only is not", () => {
+  // Mirrors a bp#NNN orchestrator pane: zsh -l -c 'claude …' with claude as a child.
+  const { children, cmdOf } = parseProcTable(
+    [
+      "2847 1 zsh", // login shell (a sibling, no claude below)
+      "99991 2847 zsh -l -c claude --dangerously-skip-permissions --name bp#715",
+      "99996 99991 claude --dangerously-skip-permissions --name bp#715",
+      "55501 2847 zsh", // a plain shell pane — no claude in its subtree
+    ].join("\n"),
+  );
+  const roots = findClaudeRoots(["99991", "55501"], children, cmdOf);
+  expect(roots.has("99991")).toBe(true); // descendant found
+  expect(roots.has("55501")).toBe(false); // shell-only pane stays excluded
+});
+
+test("claudePanes: a shell-fronted pane with a claude descendant is discovered only once stamped", async () => {
+  // exec -a renames argv0 to `claude` without launching a real Claude; the pane's
+  // foreground command is `sleep` (not a version), exactly the orchestrator-wrapper
+  // shape that isClaudeCmd alone misses.
+  const name = await newSession("claude-child", "bash -c 'exec -a claude sleep 600'");
+  const { stdout } = await tmux(["display-message", "-p", "-t", name, "#{pane_id}"]);
+  const paneId = stdout.trim();
+
+  // Unstamped: invisible (no version command, no hook/transcript to trigger the scan).
+  expect((await claudePanes()).some((p) => p.session === name)).toBe(false);
+
+  // Stamped like cc-hook would → the descendant scan promotes it into discovery.
+  await setPaneTranscript(paneId, "/tmp/cctest-fake.jsonl");
+  expect((await claudePanes()).some((p) => p.session === name)).toBe(true);
 });
 
 test("ccPaste submit=true appends a newline (6 bytes)", async () => {
