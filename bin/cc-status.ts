@@ -6,6 +6,9 @@ import {
   capturePane,
   ccPaste,
   claudePanes,
+  ctxBand,
+  ctxPct,
+  type CtxBand,
   formatElapsed,
   formatGitState,
   gitState,
@@ -46,6 +49,8 @@ export interface Row {
   label: string; // SESSION column text; gets a ⟨w<n>⟩ suffix when the session repeats
   path: string; // pane cwd; searched by the / filter, otherwise display-agnostic
   git?: GitState | null; // worktree git status, set in refresh() from the cache; undefined/null = none
+  ctxPct: number | null; // context-window usage %, set in refresh() from the transcript; null = blank
+  ctxBand: CtxBand; // color band for ctxPct (dim when null)
 }
 
 const SESS_W = 38;
@@ -532,6 +537,8 @@ export function buildRows(
         isSelf: p.paneId === selfPaneId,
         label,
         path: p.path,
+        ctxPct: null, // filled in refresh() from parseTranscriptTail; buildRows stays pure
+        ctxBand: "dim",
       };
     })
     .sort(
@@ -901,6 +908,8 @@ async function refresh(): Promise<void> {
       const info = tpath ? await parseTranscriptTail(tpath) : null;
       r.doing = info ? info.doing : "";
       r.prompt = info ? info.prompt : "";
+      r.ctxPct = info ? ctxPct(info.ctxTokens, info.model) : null;
+      r.ctxBand = r.ctxPct == null ? "dim" : ctxBand(r.ctxPct);
     }),
   );
 

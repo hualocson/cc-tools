@@ -1,7 +1,7 @@
 // Unit tests for the pure helpers in bin/cc-status.ts. Run: bun test
 // These never touch tmux or real Claude sessions — they exercise string logic.
 
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import {
   buildDisplay,
   buildRows,
@@ -45,6 +45,8 @@ const row = (over: Partial<Row> = {}): Row => ({
   isSelf: false,
   label: "bp#710",
   path: "/work/bp",
+  ctxPct: null,
+  ctxBand: "dim",
   ...over,
 });
 
@@ -790,4 +792,16 @@ test("decodeKey: xterm modifyOtherKeys Ctrl-combos decode to {name, ctrl}", () =
 test("decodeKey: an unrecognized sequence falls back without throwing", () => {
   expect(decodeKey({ name: "undefined", ctrl: false, sequence: "[200~" })).toEqual({ name: "undefined", ctrl: false });
   expect(decodeKey({ ctrl: false, sequence: "" })).toEqual({ name: undefined, ctrl: false });
+});
+
+describe("buildRows context defaults", () => {
+  test("rows start with a null context % and dim band (filled in by refresh)", () => {
+    const panes = [
+      { session: "s1", paneId: "%1", windowIndex: "0", cmd: "2.1.170", title: "t", path: "/tmp",
+        hookState: null, hookAt: null },
+    ] as any;
+    const rows = buildRows(panes, new Map(), new Map([["%1", "screen"]]), "%self");
+    expect(rows[0].ctxPct).toBeNull();
+    expect(rows[0].ctxBand).toBe("dim");
+  });
 });
