@@ -43,6 +43,39 @@ export function formatGitState(g: GitState): string {
   return parts.join(" ");
 }
 
+/** Display color band for a context-usage %, by the design's graduated thresholds. */
+export type CtxBand = "dim" | "yellow" | "red" | "redBold";
+
+const DEFAULT_CONTEXT_WINDOW = 200_000;
+const BIG_CONTEXT_WINDOW = 1_000_000;
+
+/**
+ * Raw context-window size for a model id. Claude Code tags the 1M-context beta
+ * by suffixing the model id with `[1m]` in the transcript's usage; everything
+ * else (and an unknown/null id) uses the standard 200k window. Pure.
+ */
+export function modelWindow(model: string | null): number {
+  return model && model.includes("[1m]") ? BIG_CONTEXT_WINDOW : DEFAULT_CONTEXT_WINDOW;
+}
+
+/**
+ * Share of the model's context window currently in use, rounded to 0–100.
+ * `null` when no usage has been seen yet (so the column renders blank).
+ * Clamped to 100 if usage somehow exceeds the assumed window. Pure.
+ */
+export function ctxPct(ctxTokens: number, model: string | null): number | null {
+  if (!(ctxTokens > 0)) return null;
+  return Math.min(100, Math.round((100 * ctxTokens) / modelWindow(model)));
+}
+
+/** Map a context-usage % to its display band. 25% is the first trigger. Pure. */
+export function ctxBand(pct: number): CtxBand {
+  if (pct < 25) return "dim";
+  if (pct < 60) return "yellow";
+  if (pct < 85) return "red";
+  return "redBold";
+}
+
 /**
  * Git working-tree status for a worktree `path`, or null when `path` is not a git
  * work tree / git is unavailable. `dirty` = porcelain entry count; ahead/behind are

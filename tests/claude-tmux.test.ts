@@ -1,8 +1,8 @@
 // Unit tests for src/claude-tmux.ts. Run: bun test
 // Creates throwaway tmux sessions (named cctest-*) and tears them down after.
 
-import { afterAll, expect, test } from "bun:test";
-import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isClaudeProcess, parseProcTable, findClaudeRoots, isWaitingPrompt, newestJsonl, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, setPaneTranscript, transcriptPathFromEvent, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, emptyTailAcc, foldTail, accInfo, parseTailLine, parseTranscriptTail, cleanPrompt, type GitState, type Pane } from "../src/claude-tmux.ts";
+import { afterAll, describe, expect, test } from "bun:test";
+import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isClaudeProcess, parseProcTable, findClaudeRoots, isWaitingPrompt, newestJsonl, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, setPaneTranscript, transcriptPathFromEvent, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, emptyTailAcc, foldTail, accInfo, parseTailLine, parseTranscriptTail, cleanPrompt, modelWindow, ctxPct, ctxBand, type GitState, type Pane, type CtxBand } from "../src/claude-tmux.ts";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
@@ -1096,4 +1096,43 @@ test("cleanPrompt: empty / no extractable text → ''", () => {
   expect(cleanPrompt("")).toBe("");
   expect(cleanPrompt([{ type: "image" }])).toBe("");
   expect(cleanPrompt(undefined)).toBe("");
+});
+
+describe("modelWindow", () => {
+  test("defaults unknown / null model to 200k", () => {
+    expect(modelWindow(null)).toBe(200_000);
+    expect(modelWindow("claude-opus-4-8")).toBe(200_000);
+  });
+  test("a model id carrying the [1m] suffix is a 1M window", () => {
+    expect(modelWindow("claude-sonnet-4-6[1m]")).toBe(1_000_000);
+  });
+});
+
+describe("ctxPct", () => {
+  test("null until any tokens are seen", () => {
+    expect(ctxPct(0, "claude-opus-4-8")).toBeNull();
+    expect(ctxPct(-5, "claude-opus-4-8")).toBeNull();
+  });
+  test("rounds the share of a 200k window", () => {
+    expect(ctxPct(100_000, "claude-opus-4-8")).toBe(50);
+    expect(ctxPct(96_500, "claude-opus-4-8")).toBe(48); // 48.25 → 48
+  });
+  test("uses the 1M denominator for a [1m] model", () => {
+    expect(ctxPct(100_000, "claude-sonnet-4-6[1m]")).toBe(10);
+  });
+  test("clamps over-full to 100", () => {
+    expect(ctxPct(500_000, "claude-opus-4-8")).toBe(100);
+  });
+});
+
+describe("ctxBand", () => {
+  test("boundaries", () => {
+    expect(ctxBand(24)).toBe("dim");
+    expect(ctxBand(25)).toBe("yellow");
+    expect(ctxBand(59)).toBe("yellow");
+    expect(ctxBand(60)).toBe("red");
+    expect(ctxBand(84)).toBe("red");
+    expect(ctxBand(85)).toBe("redBold");
+    expect(ctxBand(100)).toBe("redBold");
+  });
 });
