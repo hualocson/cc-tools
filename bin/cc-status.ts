@@ -597,7 +597,7 @@ export function buildRows(
         label,
         path: p.path,
         ctxPct: null, // filled in refresh() from parseTranscriptTail; buildRows stays pure
-        ctxBand: "dim",
+        ctxBand: "dim" as CtxBand, // annotate so the map() literal doesn't widen to string
       };
     })
     .sort(

@@ -123,12 +123,17 @@ math (escape bytes counted as cells). So:
 
 - `l1plain` is built with the ctx% slot as **plain text** (no escapes), preserving
   `styleRow1`'s code-point accounting.
-- The ctx% color is applied as a **known, fixed-width segment after `styleRow1`
-  runs** — its column offset is deterministic (`STATE_W + markerW + identW + gap`),
-  so the 4-cell slot can be wrapped in the band's escape without scanning.
+- **As implemented:** rather than wrapping the slot in a separate pass after
+  `styleRow1`, `styleRow1` takes an optional `ctx { start, width, ansi }` segment and
+  paints STATE head + ctx slot + metrics tail in a **single code-point walk**. The
+  slot's column offset is deterministic (`STATE_W + markerW + [...ident].length + gap`),
+  and the three ranges are disjoint, so their escape pairs nest safely in one pass —
+  no escape ever lands mid-string to corrupt the slice math. (Equivalent to the
+  wrap-after approach first sketched here, but keeps all of line 1's coloring in one
+  function.)
 - On a **selected** row the whole line is wrapped bold-cyan; the ctx% color yields
-  to selection, exactly as the STATE color already does. No special-casing needed
-  beyond skipping the segment colorization when `selected`.
+  to selection, exactly as the STATE color already does. The selected path bypasses
+  `styleRow1` entirely, so no segment colorization happens.
 
 ### Grouped children
 
