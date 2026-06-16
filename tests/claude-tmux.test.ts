@@ -628,20 +628,20 @@ test("formatRow grouped: shows doing instead of title", () => {
 });
 
 test("formatGitState: clean tree level with base renders empty", () => {
-  expect(formatGitState({ dirty: 0, ahead: 0, behind: 0 })).toBe("");
+  expect(formatGitState({ dirty: 0, ahead: 0, behind: 0, hasUpstream: false, originUrl: null })).toBe("");
 });
 
 test("formatGitState: dirty only", () => {
-  expect(formatGitState({ dirty: 3, ahead: 0, behind: 0 })).toBe("✎3");
+  expect(formatGitState({ dirty: 3, ahead: 0, behind: 0, hasUpstream: false, originUrl: null })).toBe("✎3");
 });
 
 test("formatGitState: ahead only / behind only", () => {
-  expect(formatGitState({ dirty: 0, ahead: 2, behind: 0 })).toBe("↑2");
-  expect(formatGitState({ dirty: 0, ahead: 0, behind: 1 })).toBe("↓1");
+  expect(formatGitState({ dirty: 0, ahead: 2, behind: 0, hasUpstream: false, originUrl: null })).toBe("↑2");
+  expect(formatGitState({ dirty: 0, ahead: 0, behind: 1, hasUpstream: false, originUrl: null })).toBe("↓1");
 });
 
 test("formatGitState: dirty + ahead + behind, in that order", () => {
-  expect(formatGitState({ dirty: 3, ahead: 2, behind: 1 })).toBe("✎3 ↑2 ↓1");
+  expect(formatGitState({ dirty: 3, ahead: 2, behind: 1, hasUpstream: false, originUrl: null })).toBe("✎3 ↑2 ↓1");
 });
 
 test("gitState: returns null for a non-git directory", async () => {
@@ -666,6 +666,8 @@ test("gitState: counts dirty entries in a git work tree", async () => {
     expect(g!.dirty).toBe(1);
     expect(typeof g!.ahead).toBe("number");
     expect(typeof g!.behind).toBe("number");
+    expect(g!.hasUpstream).toBe(false);
+    expect(g!.originUrl).toBeNull();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -699,6 +701,7 @@ test("gitState: branch is null on a detached HEAD", async () => {
     const g = await gitState(dir);
     expect(g).not.toBe(null);
     expect(g!.branch).toBe(null);
+    expect(g!.hasUpstream).toBe(false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
