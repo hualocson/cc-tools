@@ -215,8 +215,9 @@ export function formatHeader(
  * is applied separately by styleRow1. Pure; render only.
  */
 function stateCell(s: Row["state"], fresh = false): string {
-  // fit pads by code points, so the single-cell FRESH_GLYPH (a surrogate pair that
-  // counts as 1 code point) aligns like every other glyph — no width special-casing.
+  // fit pads to STATE_W display cells; the STATE glyphs are all single-cell (the
+  // FRESH_GLYPH surrogate pair still measures 1 cell), so the column — and the
+  // code-point offsets later layout math derives from it — stays stable across states.
   return fit(stateText(s, null, fresh), STATE_W);
 }
 
@@ -237,7 +238,9 @@ function stateColor(s: Row["state"], fresh = false): string {
  * `metricsW`-cell metrics cluster (git), leaving the SESSION label at default weight.
  * The STATE column is fixed left — never truncated so it can't bleed; the metrics are
  * the last `metricsW` code points. The optional `ctx` param paints a mid-line segment
- * in a single code-point walk so escapes never corrupt the slice math. Pure.
+ * in a single code-point walk so escapes never corrupt the slice math. The three
+ * ranges (STATE head, ctx slot, metrics tail) are caller-guaranteed disjoint, which
+ * is what lets their open/close escape pairs nest safely in one pass. Pure.
  */
 function styleRow1(
   line: string,
@@ -306,7 +309,7 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
     const marker = selected ? `${GLYPHS.marker} ` : "  ";
     const nest = "  "; // 1 tab: nest the child under its session-group header
     const win = "w" + r.windowIndex + "  ";
-    const ctxCell = CTX_GAP + formatCtxSlot(r.ctxPct); // reserved 6-cell slot after the w<n> tag
+    const ctxCell = CTX_GAP + formatCtxSlot(r.ctxPct); // reserved slot (2-cell gap + 4-cell %) after the w<n> tag
     const ctxCellW = [...ctxCell].length;
     const elapsedCell = r.timer ? "  " + r.timer : "";
     const elapsedW = [...elapsedCell].length;
