@@ -27,6 +27,8 @@ import {
 import { GLYPHS } from "../src/glyphs.ts";
 import { emitKeypressEvents } from "node:readline";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { readFile, rm } from "node:fs/promises";
 
 const PROG = "cc-status";
 const die = (msg: string): never => {
@@ -884,6 +886,7 @@ In the monitor:
   /            fuzzy-filter the list (Ctrl-J/K move · ↵ jump · Ctrl-/ or Esc clear)
   Enter        switch the tmux client to the selected pane
   m            compose a message to it (Enter = newline, Ctrl-D = send, Esc = cancel)
+  n            spawn a new named Claude session in the selected pane's worktree
   q / Ctrl-C   quit
 
 Detection matches cc-msg: a pane is "Claude" when pane_current_command looks like
@@ -942,7 +945,7 @@ function footer(): string[] {
   }
   const busy = state.rows.filter((r) => r.state === "busy").length;
   const waiting = state.rows.filter((r) => r.state === "waiting").length;
-  const help = `${state.rows.length} sessions · ${busy} ${GLYPHS.state.busy} busy · ${waiting} ${GLYPHS.state.waiting} waiting · / filter · ↑↓ move · ↵ go · m msg · q quit`;
+  const help = `${state.rows.length} sessions · ${busy} ${GLYPHS.state.busy} busy · ${waiting} ${GLYPHS.state.waiting} waiting · / filter · ↑↓ move · ↵ go · m msg · n spawn · q quit`;
   return [state.flash || help];
 }
 
@@ -1145,6 +1148,48 @@ async function switchToSession(session: string): Promise<void> {
   await tmux(["switch-client", "-t", session]);
 }
 
+/**
+ * Spawn a new named Claude in a new window in the selected row's session + cwd,
+ * then jump to it. Opens a tmux popup (which BLOCKS this call until closed) to
+ * capture the name, reads it back from a temp file, launches via an argv vector
+ * (shell-safe name), and reuses switchToSession for the popup/inline jump.
+ */
+async function spawn(): Promise<void> {
+  const row = state.rows.find((r) => r.paneId === state.cursorPane);
+  if (!row) {
+    state.flash = "no session to spawn from";
+    render();
+    return;
+  }
+  if (!process.env.TMUX) {
+    state.flash = "not inside tmux — can't spawn";
+    render();
+    return;
+  }
+  const { session, path } = row; // pin target now; a refresh can't retarget it
+  const tmp = join(tmpdir(), `cc-spawn-${process.pid}-${Date.now()}`);
+  await tmux(spawnPopupArgs(tmp)); // display-popup -E blocks until the popup closes
+  let name = "";
+  try {
+    name = (await readFile(tmp, "utf8")).trim();
+  } catch {
+    name = ""; // dismissed without writing
+  }
+  await rm(tmp, { force: true }).catch(() => {});
+  if (!name) {
+    render(); // cancelled — repaint over the popup's residue
+    return;
+  }
+  try {
+    await tmux(spawnArgv(session, path, name));
+  } catch {
+    state.flash = `couldn't spawn in ${session} — gone?`;
+    render();
+    return;
+  }
+  await switchToSession(session);
+}
+
 async function jump(): Promise<void> {
   const row = state.rows.find((r) => r.paneId === state.cursorPane);
   if (!row) return;
@@ -1224,6 +1269,8 @@ function onKey(
           state.flash = "";
         }
         break;
+      case "n":
+        return void spawn();
       default:
         return;
     }
