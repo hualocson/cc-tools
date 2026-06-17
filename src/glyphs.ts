@@ -30,9 +30,6 @@ export const GLYPHS = {
     pending: "\u{F192}", // Nerd Font PUA  dot circle — checks in progress
   },
 
-  // Pull-request marker, prefixed to the PR number in the metrics cluster (replaces a bare '#').
-  pr: "\u{EA64}", // U+EA64  nf-cod-git_pull_request
-
   // Row chrome.
   marker: "\u{F0A4}", // Nerd Font PUA  selection marker
   ephemeral: "\u{EEFE}", // Nerd Font PUA  cc-status-spawned auto-close session marker

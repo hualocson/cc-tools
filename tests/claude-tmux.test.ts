@@ -1266,12 +1266,12 @@ test("formatPrState: null → blank", () => {
   expect(formatPrState(null)).toBe("");
 });
 
-test("formatPrState: pass / fail / pending prefix the CI glyph + PR glyph to the number", () => {
-  expect(formatPrState({ number: 704, ci: "pass" })).toBe(`${GLYPHS.ci.pass}${GLYPHS.pr}704`);
-  expect(formatPrState({ number: 704, ci: "fail" })).toBe(`${GLYPHS.ci.fail}${GLYPHS.pr}704`);
-  expect(formatPrState({ number: 704, ci: "pending" })).toBe(`${GLYPHS.ci.pending}${GLYPHS.pr}704`);
+test("formatPrState: pass / fail / pending prefix the CI status glyph to the number", () => {
+  expect(formatPrState({ number: 704, ci: "pass" })).toBe(`${GLYPHS.ci.pass}704`);
+  expect(formatPrState({ number: 704, ci: "fail" })).toBe(`${GLYPHS.ci.fail}704`);
+  expect(formatPrState({ number: 704, ci: "pending" })).toBe(`${GLYPHS.ci.pending}704`);
 });
 
-test("formatPrState: none (PR, no CI) → PR glyph + number, no CI glyph", () => {
-  expect(formatPrState({ number: 704, ci: "none" })).toBe(`${GLYPHS.pr}704`);
+test("formatPrState: none (PR, no CI) → bare number, no status glyph", () => {
+  expect(formatPrState({ number: 704, ci: "none" })).toBe("704");
 });

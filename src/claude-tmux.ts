@@ -101,19 +101,19 @@ export interface PrState {
 }
 
 /**
- * Compact PR/CI fragment for the metrics cluster: "✓704" (pass), "✗704" (fail),
- * "●704" (pending), "704" (PR but no CI), or "" when there is no open PR — where
- * the number is prefixed by the pull-request glyph (GLYPHS.pr). Glyphs from
- * GLYPHS.ci/GLYPHS.pr; color is applied by the row renderer, not here. Pure.
+ * Compact PR/CI fragment for the metrics cluster: the CI-status glyph (GLYPHS.ci)
+ * prefixed to the PR number — "<pass>704", "<fail>704", "<pending>704" — or a bare
+ * number when the PR has no CI configured ("none"), or "" when there is no open PR.
+ * Color is applied by the row renderer, not here. Pure.
  */
 export function formatPrState(p: PrState | null): string {
   if (!p) return "";
-  const tag = `${GLYPHS.pr}${p.number}`;
+  const n = `${p.number}`;
   switch (p.ci) {
-    case "pass": return `${GLYPHS.ci.pass}${tag}`;
-    case "fail": return `${GLYPHS.ci.fail}${tag}`;
-    case "pending": return `${GLYPHS.ci.pending}${tag}`;
-    case "none": return tag;
+    case "pass": return `${GLYPHS.ci.pass}${n}`;
+    case "fail": return `${GLYPHS.ci.fail}${n}`;
+    case "pending": return `${GLYPHS.ci.pending}${n}`;
+    case "none": return n;
   }
 }
 
