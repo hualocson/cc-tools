@@ -29,6 +29,14 @@ export const GLYPHS = {
     pending: "\u{F0996}", // Material Design (nf-md) — checks in progress
   },
 
+  // Context-compact (handoff → clear → resume) affordance. `arm` marks a row whose
+  // context is past the offer threshold (color graded by ctxBand at render time);
+  // `error` marks a stalled/paused sequence. In-flight steps reuse GLYPHS.spinner.
+  compact: {
+    arm: "\u{F00E2}", // nf-md-broom — "ready to compact"
+    error: "\u{F0026}", // nf-md-alert — sequence paused/failed
+  },
+
   // Row chrome.
   marker: "\u{F0A4}", // Nerd Font PUA  selection marker
   ephemeral: "\u{EEFE}", // Nerd Font PUA  cc-status-spawned auto-close session marker
