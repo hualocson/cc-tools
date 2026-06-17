@@ -1012,6 +1012,7 @@ const state = {
   prCache: new Map<string, PrState | null>(), // worktree path → open-PR CI status (or null)
   prSweepAt: 0, // epoch ms of the last PR sweep
   prSweeping: false, // a PR sweep is in flight (prevents overlap)
+  confirmKind: "send" as "send" | "quit", // what the confirm prompt is asking about
 };
 
 const compactDriver = new CompactDriver({
@@ -1048,6 +1049,8 @@ In the monitor:
   Enter        switch the tmux client to the selected pane
   m            compose a message to it (Enter = newline, Ctrl-D = send, Esc = cancel)
   n            spawn a new named Claude session in the selected pane's worktree
+  c            compact a context-heavy pane (handoff → clear → resume; armed > 30%)
+  x            abort an in-flight compact on the selected pane
   q / Ctrl-C   quit
 
 Detection matches cc-msg: a pane is "Claude" when pane_current_command looks like
@@ -1100,13 +1103,16 @@ function footer(): string[] {
     return [`/ ${state.query}  ${n} match${n === 1 ? "" : "es"}`];
   }
   if (state.mode === "confirm") {
+    if (state.confirmKind === "quit") {
+      return [`compact in progress on ${compactDriver.active()} pane(s) — quit anyway? (y / n)`];
+    }
     const t = state.rows.find((r) => r.paneId === state.targetPane);
     const why = t?.state === "waiting" ? "waiting on a prompt" : "busy";
     return [`${t?.label ?? state.targetPane} is ${why} — send anyway? (y / n)`];
   }
   const busy = state.rows.filter((r) => r.state === "busy").length;
   const waiting = state.rows.filter((r) => r.state === "waiting").length;
-  const help = `${state.rows.length} sessions · ${busy} ${GLYPHS.state.busy} busy · ${waiting} ${GLYPHS.state.waiting} waiting · / filter · ↑↓ move · ↵ go · m msg · n spawn · q quit`;
+  const help = `${state.rows.length} sessions · ${busy} ${GLYPHS.state.busy} busy · ${waiting} ${GLYPHS.state.waiting} waiting · / filter · ↑↓ move · ↵ go · m msg · n spawn · c compact · x abort · q quit`;
   return [state.flash || help];
 }
 
@@ -1497,6 +1503,7 @@ function attemptSend(): void {
   const row = state.rows.find((r) => r.paneId === state.targetPane);
   if (row && row.state !== "idle") {
     // busy, waiting, or still-classifying → confirm before injecting text
+    state.confirmKind = "send";
     state.mode = "confirm";
     render();
     return;
@@ -1522,6 +1529,12 @@ function onKey(
     }
     switch (name) {
       case "q":
+        if (compactDriver.active() > 0) {
+          state.confirmKind = "quit";
+          state.mode = "confirm";
+          render();
+          return;
+        }
         return shutdown(0);
       case "up":
       case "k":
@@ -1568,9 +1581,12 @@ function onKey(
     }
     render();
   } else if (state.mode === "confirm") {
-    if (name === "y") return void send();
+    if (name === "y") {
+      if (state.confirmKind === "quit") return shutdown(0);
+      return void send();
+    }
     if (name === "n" || name === "escape") {
-      state.mode = "compose"; // back to the composer, text preserved
+      state.mode = state.confirmKind === "quit" ? "list" : "compose";
       render();
     }
   } else if (state.mode === "filter") {
