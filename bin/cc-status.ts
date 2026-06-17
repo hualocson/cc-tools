@@ -1105,7 +1105,7 @@ function footer(): string[] {
   }
   if (state.mode === "confirm") {
     if (state.confirmKind === "quit") {
-      return [`compact in progress on ${compactDriver.active()} pane(s) — quit anyway? (y / n)`];
+      return [`compact sequence active on ${compactDriver.active()} pane(s) — quit anyway? (y / n)`];
     }
     const t = state.rows.find((r) => r.paneId === state.targetPane);
     const why = t?.state === "waiting" ? "waiting on a prompt" : "busy";
