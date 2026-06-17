@@ -2,7 +2,7 @@
 // Creates throwaway tmux sessions (named cctest-*) and tears them down after.
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isClaudeProcess, parseProcTable, findClaudeRoots, isWaitingPrompt, newestJsonl, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, setPaneTranscript, transcriptPathFromEvent, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, emptyTailAcc, foldTail, accInfo, parseTailLine, parseTranscriptTail, cleanPrompt, modelWindow, ctxPct, ctxBand, armCompact, collapseRollup, repoSlug, formatPrState, type GitState, type Pane, type CtxBand, type CiState, type PrState } from "../src/claude-tmux.ts";
+import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isClaudeProcess, parseProcTable, findClaudeRoots, isWaitingPrompt, newestJsonl, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, setPaneTranscript, transcriptPathFromEvent, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, emptyTailAcc, foldTail, accInfo, parseTailLine, parseTranscriptTail, cleanPrompt, modelWindow, ctxPct, ctxBand, armCompact, collapseRollup, repoSlug, formatPrState, handoffPathFor, type GitState, type Pane, type CtxBand, type CiState, type PrState } from "../src/claude-tmux.ts";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
@@ -1278,4 +1278,18 @@ test("formatPrState: pass / fail / pending prefix the CI status glyph to the num
 
 test("formatPrState: none (PR, no CI) → bare number, no status glyph", () => {
   expect(formatPrState({ number: 704, ci: "none" })).toBe("704");
+});
+
+describe("handoffPathFor", () => {
+  const home = "/Users/x";
+  test("branch slug replaces slashes", () => {
+    expect(handoffPathFor(home, "cc-tools", "feat/compact-flow")).toBe(
+      "/Users/x/.claude/docs/handoffs/cc-tools/context-feat-compact-flow.md",
+    );
+  });
+  test("null branch (detached HEAD) falls back to project", () => {
+    expect(handoffPathFor(home, "cc-tools", null)).toBe(
+      "/Users/x/.claude/docs/handoffs/cc-tools/context-cc-tools.md",
+    );
+  });
 });

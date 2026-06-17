@@ -7,7 +7,7 @@
 // tool catches CcError and prints "<prog>: <message>".
 
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { readdir, stat } from "node:fs/promises";
 import { GLYPHS } from "./glyphs.ts";
 
@@ -198,6 +198,30 @@ export async function gitState(path: string): Promise<GitState | null> {
   const originUrl = originUrlRaw && originUrlRaw.trim() ? originUrlRaw.trim() : null;
 
   return { branch, dirty, hasUpstream, originUrl };
+}
+
+/**
+ * Canonical handoff-file path for a project + branch, mirroring the session-handoff
+ * skill's derivation: ~/.claude/docs/handoffs/<project>/context-<slug>.md, where the
+ * slug is the branch with "/"→"-", or the project name on a detached HEAD. Pure.
+ */
+export function handoffPathFor(home: string, project: string, branch: string | null): string {
+  const slug = branch ? branch.replace(/\//g, "-") : project;
+  return join(home, ".claude", "docs", "handoffs", project, `context-${slug}.md`);
+}
+
+/**
+ * Resolve the handoff-file path for a pane's working directory by reading its git
+ * toplevel (→ project name) and current branch. Falls back to the path's basename
+ * when not a git work tree. Impure (shells out to git); handoffPathFor is the pure core.
+ */
+export async function handoffPath(panePath: string): Promise<string> {
+  const topRaw = await run(["git", "-C", panePath, "rev-parse", "--show-toplevel"]);
+  const top = topRaw ? topRaw.trim() : "";
+  const project = basename(top || panePath);
+  const branchRaw = await run(["git", "-C", panePath, "branch", "--show-current"]);
+  const branch = branchRaw && branchRaw.trim() ? branchRaw.trim() : null;
+  return handoffPathFor(homedir(), project, branch);
 }
 
 /** A user-facing error: tools print its message with their name and exit 1. */
