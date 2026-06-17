@@ -1032,6 +1032,20 @@ test("foldTail: repeated completion notification is idempotent (no negative coun
   expect(accInfo(acc).bgShellCount).toBe(0);
 });
 
+test("foldTail: concurrent same-kind tasks count independently; ending one keeps the other", () => {
+  const acc = emptyTailAcc();
+  const startResult = (text: string) => ({ type: "user", message: { role: "user", content: [{ type: "tool_result", content: text }] } });
+  foldTail(acc, startResult("Command running in background with ID: bshell1. /tmp"));
+  foldTail(acc, startResult("Command running in background with ID: bshell2. /tmp"));
+  foldTail(acc, startResult("Monitor started (task bmon1, timeout 1000ms)."));
+  expect(accInfo(acc).bgShellCount).toBe(2);
+  expect(accInfo(acc).bgMonitorCount).toBe(1);
+  // Ending one shell leaves the other shell and the unrelated monitor untouched.
+  foldTail(acc, startResult("<task-notification>\n<task-id>bshell1</task-id>\n</task-notification>"));
+  expect(accInfo(acc).bgShellCount).toBe(1);
+  expect(accInfo(acc).bgMonitorCount).toBe(1);
+});
+
 test("accInfo: empty acc reports zero background counts", () => {
   expect(accInfo(emptyTailAcc()).bgShellCount).toBe(0);
   expect(accInfo(emptyTailAcc()).bgMonitorCount).toBe(0);
