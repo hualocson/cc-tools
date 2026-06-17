@@ -497,9 +497,11 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
     const win = `[w${r.windowIndex}]`; // bracketed window tag
     // reserved slot after the w<n> tag: 2-cell gap + 4-cell % + 2-cell gap, so the
     // % never butts against the inline doing/prompt text that follows on this line.
-    const ctxCell =
-      CTX_GAP + formatCtxSlot(r.ctxPct) + formatCompactCell(r.compact, r.armed ?? false, compactSpinner, r.ctxBand) + CTX_GAP;
+    const ctxCell = CTX_GAP + formatCtxSlot(r.ctxPct) + CTX_GAP; // compact moved right
     const ctxCellW = [...ctxCell.replace(/\x1b\[[0-9;]*m/g, "")].length;
+    const compactCell = formatCompactCell(r.compact, r.armed ?? false, compactSpinner, r.ctxBand);
+    const compactW = [...compactCell.replace(/\x1b\[[0-9;]*m/g, "")].length;
+    const compactRawLen = [...compactCell].length; // raw code points (includes ANSI escape chars)
     const elapsedCell = r.timer ? "  " + r.timer : "";
     const elapsedW = [...elapsedCell].length;
     const leadW = STATE_W + [...marker].length + nest.length + [...win].length;
@@ -508,7 +510,7 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
     // Always style the lead with its state/ctx colors; selection adds the
     // background stripe on top so those foreground colors survive under the cursor.
     const styleLead = (s: string) => {
-      const styled = styleRow1(s, stateColor(r.state, r.fresh), STATE_W, elapsedW, {
+      const styled = styleRow1(s, stateColor(r.state, r.fresh), STATE_W, elapsedW + compactRawLen, {
         start: ctxStart,
         width: CTX_SLOT_W,
         ansi: ctxAnsi,
@@ -516,16 +518,16 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
       return selected ? highlightRow(styled) : styled;
     };
     if (showPrompt) {
-      const budget = Math.max(1, cols - leadW - ctxCellW - elapsedW);
-      const lineA = truncate(lead + marker + nest + win + ctxCell + fit(promptText, budget) + elapsedCell, cols);
+      const budget = Math.max(1, cols - leadW - ctxCellW - elapsedW - compactW);
+      const lineA = truncate(lead + marker + nest + win + ctxCell + fit(promptText, budget) + elapsedCell + compactCell, cols);
       // lineB aligns the live action under the prompt text: the prompt sits after
       // the ctx slot on lineA, so indent by leadW + ctxCellW (then the 2-cell
       // spinner gutter). (spin || "  ") keeps the gutter even on an empty-spinner frame.
       const lineB = truncate(" ".repeat(leadW + ctxCellW) + (spin || "  ") + liveAction, cols);
       return [styleLead(lineA), dimOrSel(lineB)];
     }
-    const budget = Math.max(1, cols - leadW - ctxCellW - spinW - elapsedW);
-    const plain = truncate(lead + marker + nest + win + ctxCell + spin + fit(actionText, budget) + elapsedCell, cols);
+    const budget = Math.max(1, cols - leadW - ctxCellW - spinW - elapsedW - compactW);
+    const plain = truncate(lead + marker + nest + win + ctxCell + spin + fit(actionText, budget) + elapsedCell + compactCell, cols);
     return [styleLead(plain)];
   }
 
@@ -547,28 +549,34 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   // reserved (blank when unknown). The name is its natural width (not padded to fill
   // the row), so the % sits right beside it; trailing space then flush-rights the
   // metrics cluster. CTX_GAP separates name↔slot; CTX_SLOT_W is the 4-cell %.
-  // Compute the compact cell first so its width can be included in the name budget —
-  // otherwise a non-empty armed/in-flight cell overflows into the metrics tail.
+  // The compact cell is now flush-right (after the git/PR tail), not inline.
   const compactCell = formatCompactCell(r.compact, r.armed ?? false, compactSpinner, r.ctxBand);
   const compactW = [...compactCell.replace(/\x1b\[[0-9;]*m/g, "")].length;
-  const ctxW = CTX_GAP.length + CTX_SLOT_W + compactW;
-  const nameBudget = Math.max(1, cols - STATE_W - markerW - ctxW - metricsW);
+  const compactRawLen = [...compactCell].length; // raw code points (includes ANSI escape chars)
+  const ctxW = CTX_GAP.length + CTX_SLOT_W; // compact moved to the right cluster
+  const rightW = metricsW + compactW; // display-cell budget for name (ANSI-stripped widths)
+  const nameBudget = Math.max(1, cols - STATE_W - markerW - ctxW - rightW);
   // A ghost prefixes the label for a cc-status-spawned auto-close session.
   const labelText = r.ephemeral ? `${GLYPHS.ephemeral} ${r.label}` : r.label;
   const name = fitSessionLabel(labelText, nameBudget).trimEnd(); // natural width (truncated only if huge)
-  const left = lead + marker + name + CTX_GAP + formatCtxSlot(r.ctxPct) + compactCell;
-  const l1plain = truncate(fit(left, Math.max(0, cols - metricsW)) + tailCell, cols);
+  const left = lead + marker + name + CTX_GAP + formatCtxSlot(r.ctxPct); // compact no longer inline
+  const l1plain = truncate(fit(left, Math.max(0, cols - rightW)) + tailCell + compactCell, cols);
   const ctxStart = STATE_W + markerW + [...name].length + CTX_GAP.length; // start of the 4-cell slot
   const ctxAnsi = r.ctxPct == null ? "" : ctxColor(r.ctxBand);
-  // PR fragment is the last prW code points of the dim tail; overpaint it with its
-  // CI color (leading reset clears the surrounding dim). Skipped for "none" (dim).
+  // PR fragment sits before the compact cell in the right cluster; overpaint it with
+  // its CI color. Check that the PR cell (plain text) is present before the compact
+  // cell — use endsWith on the prCell + compactCell suffix so a truncated row is
+  // skipped. compactCellLen is the raw code-point count (including any ANSI escapes)
+  // needed to offset back from nLine to the PR start.
   const nLine = [...l1plain].length;
   const ciClr = r.pr ? ciColor(r.pr.ci) : "";
-  // only paint if the fragment survived truncation (endsWith) — a narrow terminal can cut it off
-  const prPaint = prW > 0 && ciClr && l1plain.endsWith(prCell) ? { start: nLine - prW, width: prW, ansi: "\x1b[0m" + ciClr } : undefined;
+  const prPaint = prW > 0 && ciClr && l1plain.endsWith(prCell + compactCell) ? { start: nLine - compactRawLen - prW, width: prW, ansi: "\x1b[0m" + ciClr } : undefined;
   // Always style line 1 with its state/ctx colors; selection adds the background
-  // stripe on top so those foreground colors survive under the cursor.
-  const l1styled = styleRow1(l1plain, stateColor(r.state, r.fresh), STATE_W, metricsW, {
+  // stripe on top so those foreground colors survive under the cursor. The whole
+  // right cluster (git tail + compact cell) is dimmed as one unit; pass the raw
+  // code-point length (metricsW + compactRawLen) so styleRow1's tail-start index
+  // lands correctly in the code-point array (which includes ANSI escape chars).
+  const l1styled = styleRow1(l1plain, stateColor(r.state, r.fresh), STATE_W, metricsW + compactRawLen, {
     start: ctxStart,
     width: CTX_SLOT_W,
     ansi: ctxAnsi,

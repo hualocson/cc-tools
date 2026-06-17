@@ -908,12 +908,67 @@ test("an in-flight compact cell never overflows the row width", () => {
   const cols = 60;
   const r = flatRow({ compact: "handoff", armed: true });
   for (const grouped of [false, true]) {
-    const lines = formatRow(r, false, cols, grouped, GLYPHS.spinner[0]);
+    const lines = formatRow(r, false, cols, grouped, GLYPHS.spinner[0], GLYPHS.compactSpinner[0]);
     for (const line of lines) {
       const visible = line.replace(/\x1b\[[0-9;]*m/g, "");
       expect([...visible].length).toBeLessThanOrEqual(cols);
     }
   }
+});
+
+test("compact cell sits to the right of the ctx slot on an ungrouped row", () => {
+  const cols = 100;
+  const r = flatRow({
+    compact: "handoff",
+    armed: true,
+    ctxPct: 72,
+    ctxBand: "yellow",
+    git: { branch: "main", dirty: 0, hasUpstream: true, originUrl: null },
+  });
+  const [l1] = formatRow(r, false, cols, false, "", GLYPHS.compactSpinner[0]);
+  const visible = l1.replace(/\x1b\[[0-9;]*m/g, "");
+  const ctxIdx = visible.indexOf(GLYPHS.context);
+  const compactIdx = visible.indexOf("handoff");
+  expect(ctxIdx).toBeGreaterThanOrEqual(0);
+  expect(compactIdx).toBeGreaterThanOrEqual(0);
+  expect(compactIdx).toBeGreaterThan(ctxIdx);
+});
+
+test("compact cell is the rightmost element on an ungrouped row (after git metrics tail)", () => {
+  const cols = 100;
+  const branch = "feat/my-branch";
+  const r = flatRow({
+    compact: "handoff",
+    armed: true,
+    ctxPct: 72,
+    ctxBand: "yellow",
+    git: { branch, dirty: 0, hasUpstream: true, originUrl: null },
+  });
+  const [l1] = formatRow(r, false, cols, false, "", GLYPHS.compactSpinner[0]);
+  const visible = l1.replace(/\x1b\[[0-9;]*m/g, "");
+  const branchIdx = visible.indexOf(branch);
+  const compactIdx = visible.indexOf("handoff");
+  expect(branchIdx).toBeGreaterThanOrEqual(0);
+  expect(compactIdx).toBeGreaterThanOrEqual(0);
+  expect(compactIdx).toBeGreaterThan(branchIdx);
+});
+
+test("compact cell sits to the right of the ctx slot on a grouped row", () => {
+  const cols = 100;
+  const r = flatRow({
+    compact: "handoff",
+    armed: true,
+    ctxPct: 72,
+    ctxBand: "yellow",
+    windowIndex: "2",
+  });
+  const [l1] = formatRow(r, false, cols, true, "", GLYPHS.compactSpinner[0]);
+  const visible = l1.replace(/\x1b\[[0-9;]*m/g, "");
+  const ctxIdx = visible.indexOf(GLYPHS.context);
+  const compactIdx = visible.indexOf("handoff");
+  expect(ctxIdx).toBeGreaterThanOrEqual(0);
+  expect(compactIdx).toBeGreaterThanOrEqual(0);
+  expect(compactIdx).toBeGreaterThan(ctxIdx);
 });
 
 describe("spawnArgv", () => {
