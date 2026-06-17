@@ -1280,6 +1280,11 @@ test("formatPrState: none (PR, no CI) → bare number, no status glyph", () => {
   expect(formatPrState({ number: 704, ci: "none" })).toBe("704");
 });
 
+test("GLYPHS.bg: background shell + monitor icons are the chosen codepoints", () => {
+  expect(GLYPHS.bg.shell).toBe("\u{F0BC2}");
+  expect(GLYPHS.bg.monitor).toBe("\u{F0379}");
+});
+
 describe("handoffPathFor", () => {
   const home = "/Users/x";
   test("branch slug replaces slashes", () => {

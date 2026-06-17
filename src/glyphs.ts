@@ -52,4 +52,12 @@ export const GLYPHS = {
   // compacting pane reads differently from a normally-busy one. Plain Unicode half-
   // circles, width 1, no Nerd Font needed.
   compactSpinner: ["◐", "◓", "◑", "◒"], // U+25D0 U+25D3 U+25D1 U+25D2 — clockwise fill
+
+  // Live background-task counts (rendered beside the ctx slot by cc-status). One
+  // icon per in-session background primitive: a run_in_background shell, and a
+  // Monitor watch. Nerd Font PUA — render only with a Nerd Font installed.
+  bg: {
+    shell: "\u{F0BC2}", // Nerd Font (nf-md-console_line) — background shell count
+    monitor: "\u{F0379}", // Nerd Font (nf-md-monitor_eye) — active Monitor count
+  },
 } as const;
