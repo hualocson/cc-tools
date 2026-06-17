@@ -881,23 +881,26 @@ describe("formatRow context slot", () => {
 describe("formatCompactCell", () => {
   const spin = GLYPHS.spinner[0];
   test("no sequence and not armed → empty", () => {
-    expect(formatCompactCell(null, false, spin)).toBe("");
+    expect(formatCompactCell(null, false, spin, "dim")).toBe("");
   });
   test("armed (no sequence) → arm glyph", () => {
-    expect(formatCompactCell(null, true, spin)).toContain(GLYPHS.compact.arm);
+    expect(formatCompactCell(null, true, spin, "dim")).toContain(GLYPHS.compact.arm);
+  });
+  test("armed glyph is colored by the band", () => {
+    expect(formatCompactCell(null, true, GLYPHS.spinner[0], "red")).toContain("\x1b[");
   });
   test("in-flight handoff → spinner + label", () => {
-    const out = formatCompactCell("handoff", true, spin);
+    const out = formatCompactCell("handoff", true, spin, "yellow");
     expect(out).toContain(spin);
     expect(out).toContain("handoff");
   });
   test("clear and resume show their labels", () => {
-    expect(formatCompactCell("clear", true, spin)).toContain("clear");
-    expect(formatCompactCell("resume", true, spin)).toContain("resume");
+    expect(formatCompactCell("clear", true, spin, "dim")).toContain("clear");
+    expect(formatCompactCell("resume", true, spin, "dim")).toContain("resume");
   });
   test("paused and error show the error glyph", () => {
-    expect(formatCompactCell("paused", true, spin)).toContain(GLYPHS.compact.error);
-    expect(formatCompactCell("error", true, spin)).toContain(GLYPHS.compact.error);
+    expect(formatCompactCell("paused", true, spin, "dim")).toContain(GLYPHS.compact.error);
+    expect(formatCompactCell("error", true, spin, "dim")).toContain(GLYPHS.compact.error);
   });
 });
 

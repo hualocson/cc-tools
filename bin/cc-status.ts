@@ -120,12 +120,13 @@ export function formatCompactCell(
   step: CompactStep | null | undefined,
   armed: boolean,
   spinFrame: string,
+  band: CtxBand,
 ): string {
   if (step === "paused" || step === "error") return ` ${GLYPHS.compact.error}`;
   if (step === "handoff" || step === "clear" || step === "resume") {
     return ` ${spinFrame} ${step}`;
   }
-  return armed ? ` ${GLYPHS.compact.arm}` : "";
+  return armed ? ` ${ctxColor(band)}${GLYPHS.compact.arm}\x1b[0m` : "";
 }
 
 /**
@@ -496,8 +497,8 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
     // reserved slot after the w<n> tag: 2-cell gap + 4-cell % + 2-cell gap, so the
     // % never butts against the inline doing/prompt text that follows on this line.
     const ctxCell =
-      CTX_GAP + formatCtxSlot(r.ctxPct) + formatCompactCell(r.compact, r.armed ?? false, spinner) + CTX_GAP;
-    const ctxCellW = [...ctxCell].length;
+      CTX_GAP + formatCtxSlot(r.ctxPct) + formatCompactCell(r.compact, r.armed ?? false, spinner, r.ctxBand) + CTX_GAP;
+    const ctxCellW = [...ctxCell.replace(/\x1b\[[0-9;]*m/g, "")].length;
     const elapsedCell = r.timer ? "  " + r.timer : "";
     const elapsedW = [...elapsedCell].length;
     const leadW = STATE_W + [...marker].length + nest.length + [...win].length;
@@ -547,8 +548,8 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   // metrics cluster. CTX_GAP separates name↔slot; CTX_SLOT_W is the 4-cell %.
   // Compute the compact cell first so its width can be included in the name budget —
   // otherwise a non-empty armed/in-flight cell overflows into the metrics tail.
-  const compactCell = formatCompactCell(r.compact, r.armed ?? false, spinner);
-  const compactW = [...compactCell].length;
+  const compactCell = formatCompactCell(r.compact, r.armed ?? false, spinner, r.ctxBand);
+  const compactW = [...compactCell.replace(/\x1b\[[0-9;]*m/g, "")].length;
   const ctxW = CTX_GAP.length + CTX_SLOT_W + compactW;
   const nameBudget = Math.max(1, cols - STATE_W - markerW - ctxW - metricsW);
   // A ghost prefixes the label for a cc-status-spawned auto-close session.
