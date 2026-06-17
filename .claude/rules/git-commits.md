@@ -35,11 +35,12 @@ feat(cc-status): swap CI status glyphs to a per-state mix
 
 Whenever this rule is applied (i.e. before staging/committing in this repo),
 emit exactly one highlighted line in the Claude Code response so it is obvious
-the rule fired. Use a blockquote callout with the Nerd Font marker glyph
-(U+F0718, renders only in a Nerd Font terminal):
+the rule fired. Render it as an inline code span so the terminal draws a tinted
+highlight box around it; lead with the Nerd Font marker glyph (U+F0718, renders
+only in a Nerd Font terminal):
 
 ```markdown
-> 󰜘 **git-commits rule active** — atomic commits, conventional format
+`󰜘 git-commits rule active — atomic commits, conventional format`
 ```
 
 Emit it once per commit session, before the first `git add`.
