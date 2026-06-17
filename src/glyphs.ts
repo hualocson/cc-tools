@@ -25,9 +25,9 @@ export const GLYPHS = {
 
   // CI status mark, prefixed to the PR number in the metrics cluster (color applied by the row renderer).
   ci: {
-    pass: "\u{2713}", //    U+2713  check — all checks passing
-    fail: "\u{2717}", //    U+2717  ballot X — a check failing
-    pending: "\u{25CF}", // U+25CF  filled circle — checks in progress
+    pass: "\u{F407}", //    Nerd Font PUA  check circle — all checks passing
+    fail: "\u{EBDA}", //    Nerd Font PUA  error — a check failing
+    pending: "\u{F192}", // Nerd Font PUA  dot circle — checks in progress
   },
 
   // Pull-request marker, prefixed to the PR number in the metrics cluster (replaces a bare '#').
