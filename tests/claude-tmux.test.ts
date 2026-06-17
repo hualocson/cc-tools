@@ -1458,6 +1458,7 @@ test("liveBgTaskIds + liveBgCounts: a held-open output file reads as running, a 
     expect(counts.monitors).toBe(0);
   } finally {
     holder.kill();
+    await holder.exited; // deterministic teardown — don't leave the sleep child or race rmSync
     rmSync(dir, { recursive: true, force: true });
   }
 });

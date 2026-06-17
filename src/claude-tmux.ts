@@ -710,12 +710,14 @@ export function bgTasksDir(transcriptPath: string, uid: number): string | null {
 /**
  * From `lsof -Fn` output, the subset of `ids` whose `<id>.output` file appears as
  * an open-file (`n…`) record — i.e. a live process is holding it (still running).
- * Pure: just parses the lsof field output. See liveBgTaskIds for the I/O wrapper.
+ * Keyed by id only, so it assumes the lsof output is scoped to one tasks dir
+ * (liveBgTaskIds queries exactly that). Pure: just parses the lsof field output.
  */
 export function parseLsofLiveIds(lsofOut: string | null, ids: Set<string>): Set<string> {
   const live = new Set<string>();
   if (!lsofOut) return live;
-  for (const line of lsofOut.split("\n")) {
+  for (const raw of lsofOut.split("\n")) {
+    const line = raw.trimEnd(); // tolerate a trailing \r
     if (line[0] !== "n") continue; // lsof -F name record
     const m = line.match(/\/([\w-]+)\.output$/);
     if (m && ids.has(m[1])) live.add(m[1]);
