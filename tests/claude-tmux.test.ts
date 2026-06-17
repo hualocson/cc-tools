@@ -627,6 +627,26 @@ test("formatRow grouped: shows doing instead of title", () => {
   expect(l1).toContain("Grep  validateSession");
 });
 
+test("formatRow: background-task tokens render beside ctx (flat row)", () => {
+  const r: Row = { ...row("%1", "idle"), bgShellCount: 2, bgMonitorCount: 1 };
+  const [l1] = formatRow(r, false, 120);
+  expect(l1).toContain(`${GLYPHS.bg.shell}2`);
+  expect(l1).toContain(`${GLYPHS.bg.monitor}1`);
+});
+
+test("formatRow: background-task tokens render in a grouped child row", () => {
+  const r: Row = { ...row("%1", "idle"), bgShellCount: 1, bgMonitorCount: 0 };
+  const [l1] = formatRow(r, false, 120, true); // grouped = true
+  expect(l1).toContain(`${GLYPHS.bg.shell}1`);
+  expect(l1).not.toContain(GLYPHS.bg.monitor); // monitor count 0 → no token
+});
+
+test("formatRow: no background tokens when both counts are zero/absent", () => {
+  const [l1] = formatRow(row("%1", "idle"), false, 120);
+  expect(l1).not.toContain(GLYPHS.bg.shell);
+  expect(l1).not.toContain(GLYPHS.bg.monitor);
+});
+
 test("formatGitState: clean tree renders empty", () => {
   expect(formatGitState({ dirty: 0, hasUpstream: false, originUrl: null })).toBe("");
 });

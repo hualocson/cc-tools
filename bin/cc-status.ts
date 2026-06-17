@@ -63,6 +63,8 @@ export interface Row {
   pr?: PrState | null; // worktree open-PR CI status, set in refresh() from the cache; undefined/null = none
   ctxPct: number | null; // context-window usage %, set in refresh() from the transcript; null = blank
   ctxBand: CtxBand; // color band for ctxPct (dim when null)
+  bgShellCount?: number; // live background shells in this session; set in refresh() from the transcript
+  bgMonitorCount?: number; // live Monitors in this session; set in refresh() from the transcript
   compact?: CompactStep | null; // in-flight compact step, set in refresh() from the driver; null = none
   armed?: boolean; // context past the compact threshold, set in refresh() from armCompact
 }
@@ -513,7 +515,9 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
     const win = `[w${r.windowIndex}]`; // bracketed window tag
     // reserved slot after the w<n> tag: 2-cell gap + 4-cell % + 2-cell gap, so the
     // % never butts against the inline doing/prompt text that follows on this line.
-    const ctxCell = CTX_GAP + formatCtxSlot(r.ctxPct) + CTX_GAP; // compact moved right
+    const bgCell = formatBgCell(r.bgShellCount ?? 0, r.bgMonitorCount ?? 0);
+    const bgW = [...bgCell].length;
+    const ctxCell = CTX_GAP + formatCtxSlot(r.ctxPct) + bgCell + CTX_GAP; // bg tokens hug the %
     const ctxCellW = [...ctxCell.replace(/\x1b\[[0-9;]*m/g, "")].length;
     const compactCell = formatCompactCell(r.compact, r.armed ?? false, compactSpinner, r.ctxBand);
     const compactW = [...compactCell.replace(/\x1b\[[0-9;]*m/g, "")].length;
@@ -528,7 +532,7 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
     const styleLead = (s: string) => {
       const styled = styleRow1(s, stateColor(r.state, r.fresh), STATE_W, elapsedW + compactRawLen, {
         start: ctxStart,
-        width: CTX_SLOT_W,
+        width: CTX_SLOT_W + bgW,
         ansi: ctxAnsi,
       });
       return selected ? highlightRow(styled) : styled;
@@ -571,11 +575,13 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   const compactRawLen = [...compactCell].length; // raw code points (includes ANSI escape chars)
   const ctxW = CTX_GAP.length + CTX_SLOT_W; // compact moved to the right cluster
   const rightW = metricsW + compactW; // display-cell budget for name (ANSI-stripped widths)
-  const nameBudget = Math.max(1, cols - STATE_W - markerW - ctxW - rightW);
+  const bgCell = formatBgCell(r.bgShellCount ?? 0, r.bgMonitorCount ?? 0);
+  const bgW = [...bgCell].length;
+  const nameBudget = Math.max(1, cols - STATE_W - markerW - ctxW - rightW - bgW);
   // A ghost prefixes the label for a cc-status-spawned auto-close session.
   const labelText = r.ephemeral ? `${GLYPHS.ephemeral} ${r.label}` : r.label;
   const name = fitSessionLabel(labelText, nameBudget).trimEnd(); // natural width (truncated only if huge)
-  const left = lead + marker + name + CTX_GAP + formatCtxSlot(r.ctxPct); // compact no longer inline
+  const left = lead + marker + name + CTX_GAP + formatCtxSlot(r.ctxPct) + bgCell; // bg tokens hug the %
   const l1plain = truncate(fit(left, Math.max(0, cols - rightW)) + tailCell + compactCell, cols);
   const ctxStart = STATE_W + markerW + [...name].length + CTX_GAP.length; // start of the 4-cell slot
   const ctxAnsi = r.ctxPct == null ? "" : ctxColor(r.ctxBand);
@@ -594,7 +600,7 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   // lands correctly in the code-point array (which includes ANSI escape chars).
   const l1styled = styleRow1(l1plain, stateColor(r.state, r.fresh), STATE_W, metricsW + compactRawLen, {
     start: ctxStart,
-    width: CTX_SLOT_W,
+    width: CTX_SLOT_W + bgW,
     ansi: ctxAnsi,
   }, prPaint);
   const l1 = selected ? highlightRow(l1styled) : l1styled;
@@ -1313,6 +1319,8 @@ async function refresh(): Promise<void> {
       r.prompt = info ? info.prompt : "";
       r.ctxPct = info ? ctxPct(info.ctxTokens, info.model) : null;
       r.ctxBand = r.ctxPct == null ? "dim" : ctxBand(r.ctxPct);
+      r.bgShellCount = info ? info.bgShellCount : 0;
+      r.bgMonitorCount = info ? info.bgMonitorCount : 0;
       r.armed = armCompact(r.ctxPct);
     }),
   );
