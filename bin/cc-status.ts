@@ -1059,7 +1059,7 @@ In the monitor:
   Enter        switch the tmux client to the selected pane
   m            compose a message to it (Enter = newline, Ctrl-D = send, Esc = cancel)
   n            spawn a new named Claude session in the selected pane's worktree
-  c            compact a context-heavy pane (handoff → clear → resume; armed > 30%)
+  c            compact the selected pane (handoff → clear → resume; any context level)
   x            abort an in-flight compact on the selected pane
   q / Ctrl-C   quit
 
@@ -1423,9 +1423,10 @@ async function spawn(): Promise<void> {
 }
 
 /**
- * Offer the compact reset for the cursor row. Refuses unless the row is armed
- * (context past the threshold). Opens a confirm popup (BLOCKS until closed), and on
- * "y" hands the pane to compactDriver, which drives the rest hands-off.
+ * Offer the compact reset for the cursor row. Works at any context level (the arm
+ * glyph is only an informational pressure hint, not a gate). Opens a confirm popup
+ * (BLOCKS until closed), and on "y" hands the pane to compactDriver, which drives
+ * the rest hands-off.
  */
 async function compactKey(): Promise<void> {
   const row = state.rows.find((r) => r.paneId === state.cursorPane);
@@ -1437,11 +1438,6 @@ async function compactKey(): Promise<void> {
   const inFlight = compactDriver.renderStep(row.paneId);
   if (inFlight) {
     state.flash = `compact already ${inFlight} — x to abort first`;
-    render();
-    return;
-  }
-  if (!row.armed) {
-    state.flash = "context below 30% — nothing to compact yet";
     render();
     return;
   }
