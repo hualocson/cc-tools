@@ -651,6 +651,41 @@ export function toolArg(input: unknown): string {
   return (first as string) ?? "";
 }
 
+/** A tool_result block's text — its string content, or its text blocks joined. Pure. */
+export function toolResultText(block: any): string {
+  const c = block?.content;
+  if (typeof c === "string") return c;
+  if (Array.isArray(c)) return c.map((x) => (x && typeof x.text === "string" ? x.text : "")).join("");
+  return "";
+}
+
+/**
+ * A background task starting, from the tool_result text Claude Code emits: a
+ * run_in_background shell (`Command running in background with ID: <id>`) or a
+ * Monitor (`Monitor started (task <id>…)`). Returns the task id + kind, or null.
+ * Anchored at start so a quotation of the phrase elsewhere can't false-match. Pure.
+ */
+export function bgTaskStart(text: string): { kind: "shell" | "monitor"; id: string } | null {
+  let m = text.match(/^Command running in background with ID: (\w+)/);
+  if (m) return { kind: "shell", id: m[1] };
+  m = text.match(/^Monitor started \(task (\w+)/);
+  if (m) return { kind: "monitor", id: m[1] };
+  return null;
+}
+
+/**
+ * A background task reporting in: Claude Code wraps every shell completion and
+ * Monitor event in a <task-notification> carrying <task-id>. Returns that id, or
+ * null. The fold treats the first notification for a tracked id as terminal —
+ * correct for the common one-shot shell + non-persistent Monitor; a persistent
+ * Monitor that keeps eventing is undercounted after its first event (documented
+ * v1 limit). This is the single fragile recogniser — tune the grammar here. Pure.
+ */
+export function bgTaskEnd(text: string): string | null {
+  const m = text.match(/<task-notification>[\s\S]*?<task-id>(\w+)<\/task-id>/);
+  return m ? m[1] : null;
+}
+
 /**
  * Render a user entry's message.content into a one-line prompt label for the
  * doing-line. A slash command (`<command-name>/foo</command-name>`) collapses to

@@ -2,7 +2,7 @@
 // Creates throwaway tmux sessions (named cctest-*) and tears them down after.
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isClaudeProcess, parseProcTable, findClaudeRoots, isWaitingPrompt, newestJsonl, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, setPaneTranscript, transcriptPathFromEvent, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, emptyTailAcc, foldTail, accInfo, parseTailLine, parseTranscriptTail, cleanPrompt, modelWindow, ctxPct, ctxBand, armCompact, collapseRollup, repoSlug, formatPrState, handoffPathFor, type GitState, type Pane, type CtxBand, type CiState, type PrState } from "../src/claude-tmux.ts";
+import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isClaudeProcess, parseProcTable, findClaudeRoots, isWaitingPrompt, newestJsonl, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, setPaneTranscript, transcriptPathFromEvent, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, emptyTailAcc, foldTail, accInfo, parseTailLine, parseTranscriptTail, cleanPrompt, modelWindow, ctxPct, ctxBand, armCompact, collapseRollup, repoSlug, formatPrState, handoffPathFor, toolResultText, bgTaskStart, bgTaskEnd, type GitState, type Pane, type CtxBand, type CiState, type PrState } from "../src/claude-tmux.ts";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
@@ -1297,4 +1297,21 @@ describe("handoffPathFor", () => {
       "/Users/x/.claude/docs/handoffs/cc-tools/context-cc-tools.md",
     );
   });
+});
+
+test("toolResultText: string content and array-of-text content", () => {
+  expect(toolResultText({ type: "tool_result", content: "hello" })).toBe("hello");
+  expect(toolResultText({ type: "tool_result", content: [{ type: "text", text: "a" }, { type: "text", text: "b" }] })).toBe("ab");
+  expect(toolResultText({ type: "tool_result" })).toBe("");
+});
+
+test("bgTaskStart: shell + monitor start lines, else null", () => {
+  expect(bgTaskStart("Command running in background with ID: bewrtj35e. Output is being written to: /tmp/x.output")).toEqual({ kind: "shell", id: "bewrtj35e" });
+  expect(bgTaskStart("Monitor started (task b568xkgbe, timeout 1200000ms). You will be notified")).toEqual({ kind: "monitor", id: "b568xkgbe" });
+  expect(bgTaskStart("just some tool output")).toBeNull();
+});
+
+test("bgTaskEnd: task-notification → task-id, else null", () => {
+  expect(bgTaskEnd("<task-notification>\n<task-id>bewrtj35e</task-id>\n<summary>completed (exit code 0)</summary>\n</task-notification>")).toBe("bewrtj35e");
+  expect(bgTaskEnd("plain text with no notification")).toBeNull();
 });
