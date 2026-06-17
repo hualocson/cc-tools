@@ -248,6 +248,7 @@ const SCROLLOFF = 1; // viewport: keep this many context rows past the cursor be
 const GIT_REFRESH_MS = 10_000; // git status is swept at most this often, off the render path
 const PR_REFRESH_MS = 30_000; // PR/CI status swept at most this often (network; slower than git)
 const SPIN_FRAMES = GLYPHS.spinner; // braille loading spinner frames
+const COMPACT_SPIN_FRAMES = GLYPHS.compactSpinner; // distinct spinner for in-flight compact
 const SPIN_MS = 120; // spinner animation cadence (the 1s refresh tick is too slow to read as motion)
 
 /**
@@ -462,7 +463,7 @@ function styleRow1(
  * (SELECT_BG) ACROSS those colors — a cursored row keeps its state color, gaining a
  * gray highlight rather than being recolored. Pure.
  */
-export function formatRow(r: Row, selected: boolean, cols: number, grouped = false, spinner = ""): string[] {
+export function formatRow(r: Row, selected: boolean, cols: number, grouped = false, spinner = "", compactSpinner = ""): string[] {
   const you = r.isSelf ? " (you)" : "";
   // Loading spinner — prefixed to the BUSY agent-action line so it reads as in-motion.
   const spin = r.state === "busy" && spinner ? spinner + " " : "";
@@ -497,7 +498,7 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
     // reserved slot after the w<n> tag: 2-cell gap + 4-cell % + 2-cell gap, so the
     // % never butts against the inline doing/prompt text that follows on this line.
     const ctxCell =
-      CTX_GAP + formatCtxSlot(r.ctxPct) + formatCompactCell(r.compact, r.armed ?? false, spinner, r.ctxBand) + CTX_GAP;
+      CTX_GAP + formatCtxSlot(r.ctxPct) + formatCompactCell(r.compact, r.armed ?? false, compactSpinner, r.ctxBand) + CTX_GAP;
     const ctxCellW = [...ctxCell.replace(/\x1b\[[0-9;]*m/g, "")].length;
     const elapsedCell = r.timer ? "  " + r.timer : "";
     const elapsedW = [...elapsedCell].length;
@@ -548,7 +549,7 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   // metrics cluster. CTX_GAP separates name↔slot; CTX_SLOT_W is the 4-cell %.
   // Compute the compact cell first so its width can be included in the name budget —
   // otherwise a non-empty armed/in-flight cell overflows into the metrics tail.
-  const compactCell = formatCompactCell(r.compact, r.armed ?? false, spinner, r.ctxBand);
+  const compactCell = formatCompactCell(r.compact, r.armed ?? false, compactSpinner, r.ctxBand);
   const compactW = [...compactCell.replace(/\x1b\[[0-9;]*m/g, "")].length;
   const ctxW = CTX_GAP.length + CTX_SLOT_W + compactW;
   const nameBudget = Math.max(1, cols - STATE_W - markerW - ctxW - metricsW);
@@ -741,7 +742,7 @@ export function headerLine(cols: number): string {
  * popup; 0 (the default) means no padding — preserves the legacy frame exactly.
  * Pure: returns the string, writing is the caller's job.
  */
-export function renderFrame(visible: DisplayLine[], cursorPane: string, cols: number, footer: string[], bodyHeight = 0, spinner = ""): string {
+export function renderFrame(visible: DisplayLine[], cursorPane: string, cols: number, footer: string[], bodyHeight = 0, spinner = "", compactSpinner = ""): string {
   const lines: string[] = [headerLine(cols)];
   if (visible.length === 0) {
     lines.push(truncate("  no Claude sessions running", cols));
@@ -751,7 +752,7 @@ export function renderFrame(visible: DisplayLine[], cursorPane: string, cols: nu
         lines.push(formatHeader(d, cols));
       } else {
         // formatRow returns 2–3 lines (3 when busy-with-a-prompt); push them all.
-        for (const l of formatRow(d.row, d.row.paneId === cursorPane, cols, d.grouped, spinner)) lines.push(l);
+        for (const l of formatRow(d.row, d.row.paneId === cursorPane, cols, d.grouped, spinner, compactSpinner)) lines.push(l);
       }
     }
   }
@@ -1139,7 +1140,8 @@ function render(): void {
     f[0] += ` · ${scrollIndicator(scrollTop + 1, last, display.length)} ${GLYPHS.scrollUp}${GLYPHS.scrollDown}`;
   }
   const spinner = SPIN_FRAMES[state.spin % SPIN_FRAMES.length];
-  OUT.write(renderFrame(visible, state.cursorPane, cols, f, bodyHeight, spinner));
+  const compactSpinner = COMPACT_SPIN_FRAMES[state.spin % COMPACT_SPIN_FRAMES.length];
+  OUT.write(renderFrame(visible, state.cursorPane, cols, f, bodyHeight, spinner, compactSpinner));
 }
 
 /**

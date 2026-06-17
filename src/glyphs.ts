@@ -47,4 +47,9 @@ export const GLYPHS = {
 
   // Braille loading spinner, animated on the busy doing-line.
   spinner: ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"],
+
+  // Distinct spinner for an in-flight compact sequence (handoff→clear→resume), so a
+  // compacting pane reads differently from a normally-busy one. Plain Unicode half-
+  // circles, width 1, no Nerd Font needed.
+  compactSpinner: ["◐", "◓", "◑", "◒"], // U+25D0 U+25D3 U+25D1 U+25D2 — clockwise fill
 } as const;
