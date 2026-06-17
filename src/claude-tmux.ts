@@ -612,6 +612,8 @@ export interface TailInfo {
   errors: number; // trailing consecutive tool_result.is_error===true count
   ctxTokens: number; // input-side tokens of the latest assistant message (0 until first seen)
   model: string | null; // model id of the latest assistant message (drives the window size)
+  bgShellCount: number; // live background shells (started − ended) for this session
+  bgMonitorCount: number; // live Monitors (started − ended) for this session
 }
 
 /** Mutable fold state for streaming a transcript; accInfo projects it. */
@@ -623,10 +625,12 @@ export interface TailAcc {
   errors: number;
   ctxTokens: number; // recomputed from each assistant message's usage (latest wins)
   model: string | null;
+  bgShells: Set<string>; // live background-shell task ids
+  bgMonitors: Set<string>; // live Monitor task ids
 }
 
 export function emptyTailAcc(): TailAcc {
-  return { doing: "", pendingPrompt: "", mode: null, turns: 0, errors: 0, ctxTokens: 0, model: null };
+  return { doing: "", pendingPrompt: "", mode: null, turns: 0, errors: 0, ctxTokens: 0, model: null, bgShells: new Set(), bgMonitors: new Set() };
 }
 
 /** Parse one JSONL line; null on blank/garbage (the schema is Claude-internal). */
@@ -790,17 +794,31 @@ export function foldTail(acc: TailAcc, e: any): void {
       // assistant message repopulates `doing`.
       acc.doing = "";
     }
-    // tool_result error counting only applies to the array (agent-loop) shape.
+    // tool_result blocks (agent-loop shape): trailing-error counting, plus live
+    // background-task tracking (a start adds its id; a <task-notification> for a
+    // tracked id removes it).
     if (Array.isArray(content)) {
       for (const c of content) {
-        if (c?.type === "tool_result") acc.errors = c.is_error === true ? acc.errors + 1 : 0;
+        if (c?.type !== "tool_result") continue;
+        acc.errors = c.is_error === true ? acc.errors + 1 : 0;
+        const text = toolResultText(c);
+        const start = bgTaskStart(text);
+        if (start) {
+          (start.kind === "shell" ? acc.bgShells : acc.bgMonitors).add(start.id);
+          continue;
+        }
+        const endId = bgTaskEnd(text);
+        if (endId) {
+          acc.bgShells.delete(endId);
+          acc.bgMonitors.delete(endId);
+        }
       }
     }
   }
 }
 
 export function accInfo(acc: TailAcc): TailInfo {
-  return { doing: acc.doing, prompt: acc.pendingPrompt, mode: acc.mode, turns: acc.turns, errors: acc.errors, ctxTokens: acc.ctxTokens, model: acc.model };
+  return { doing: acc.doing, prompt: acc.pendingPrompt, mode: acc.mode, turns: acc.turns, errors: acc.errors, ctxTokens: acc.ctxTokens, model: acc.model, bgShellCount: acc.bgShells.size, bgMonitorCount: acc.bgMonitors.size };
 }
 
 const tailCache = new Map<string, { mtime: number; size: number; offset: number; acc: TailAcc }>();
@@ -830,7 +848,7 @@ async function readTranscriptTail(path: string): Promise<TailInfo> {
     const s = await stat(path);
     st = { mtimeMs: s.mtimeMs, size: s.size };
   } catch {
-    return { doing: "", prompt: "", mode: null, turns: 0, errors: 0, ctxTokens: 0, model: null };
+    return { doing: "", prompt: "", mode: null, turns: 0, errors: 0, ctxTokens: 0, model: null, bgShellCount: 0, bgMonitorCount: 0 };
   }
   let entry = tailCache.get(path);
   if (entry && entry.mtime === st.mtimeMs && entry.size === st.size) {

@@ -994,6 +994,49 @@ describe("foldTail context usage", () => {
   });
 });
 
+test("foldTail: background shell start adds, task-notification removes", () => {
+  const acc = emptyTailAcc();
+  foldTail(acc, { type: "user", message: { role: "user", content: [
+    { type: "tool_result", tool_use_id: "t1", content: "Command running in background with ID: bshell1. Output is being written to: /tmp/x.output" },
+  ] } });
+  expect(accInfo(acc).bgShellCount).toBe(1);
+  expect(accInfo(acc).bgMonitorCount).toBe(0);
+  foldTail(acc, { type: "user", message: { role: "user", content: [
+    { type: "tool_result", tool_use_id: "t2", content: "<task-notification>\n<task-id>bshell1</task-id>\n<summary>completed (exit code 0)</summary>\n</task-notification>" },
+  ] } });
+  expect(accInfo(acc).bgShellCount).toBe(0);
+});
+
+test("foldTail: Monitor start adds to bgMonitorCount, notification removes", () => {
+  const acc = emptyTailAcc();
+  foldTail(acc, { type: "user", message: { role: "user", content: [
+    { type: "tool_result", tool_use_id: "t1", content: "Monitor started (task bmon1, timeout 1200000ms). You will be notified" },
+  ] } });
+  expect(accInfo(acc).bgMonitorCount).toBe(1);
+  foldTail(acc, { type: "user", message: { role: "user", content: [
+    { type: "tool_result", tool_use_id: "t2", content: "<task-notification>\n<task-id>bmon1</task-id>\n<summary>Monitor event</summary>\n</task-notification>" },
+  ] } });
+  expect(accInfo(acc).bgMonitorCount).toBe(0);
+});
+
+test("foldTail: repeated completion notification is idempotent (no negative count)", () => {
+  const acc = emptyTailAcc();
+  foldTail(acc, { type: "user", message: { role: "user", content: [
+    { type: "tool_result", content: "Command running in background with ID: bshell1. /tmp" },
+  ] } });
+  const end = { type: "user", message: { role: "user", content: [
+    { type: "tool_result", content: "<task-notification>\n<task-id>bshell1</task-id>\n</task-notification>" },
+  ] } };
+  foldTail(acc, end);
+  foldTail(acc, end); // BashOutput re-poll re-reports completion
+  expect(accInfo(acc).bgShellCount).toBe(0);
+});
+
+test("accInfo: empty acc reports zero background counts", () => {
+  expect(accInfo(emptyTailAcc()).bgShellCount).toBe(0);
+  expect(accInfo(emptyTailAcc()).bgMonitorCount).toBe(0);
+});
+
 test("parseTailLine tolerates blank and garbage", () => {
   expect(parseTailLine("")).toBe(null);
   expect(parseTailLine("   ")).toBe(null);
@@ -1042,7 +1085,7 @@ test("parseTranscriptTail: extracts doing, mtime-gates, reads only the delta", a
 
 test("parseTranscriptTail: missing file → empty TailInfo", async () => {
   const info = await parseTranscriptTail(join(tmpdir(), "nope-" + process.pid, "x.jsonl"));
-  expect(info).toEqual({ doing: "", prompt: "", mode: null, turns: 0, errors: 0, ctxTokens: 0, model: null });
+  expect(info).toEqual({ doing: "", prompt: "", mode: null, turns: 0, errors: 0, ctxTokens: 0, model: null, bgShellCount: 0, bgMonitorCount: 0 });
 });
 
 test("parseTranscriptTail: shrunk file resets and re-parses from top", async () => {
