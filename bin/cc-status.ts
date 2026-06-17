@@ -109,6 +109,16 @@ export function formatCtxSlot(pct: number | null): string {
   if (pct == null) return " ".repeat(CTX_SLOT_W);
   return fit(`${GLYPHS.context} ${pct}%`, CTX_SLOT_W); // icon + pct, left-aligned, padded to width
 }
+// Live background-task tokens shown immediately after the ctx slot: shell count
+// then monitor count, each only when > 0. Each token is led by a space so it
+// separates from the % (and from each other); "" when nothing is live. Plain
+// text — the row renderer paints it with the ctx band. Glyphs: GLYPHS.bg.
+export function formatBgCell(shells: number, monitors: number): string {
+  let s = "";
+  if (shells > 0) s += ` ${GLYPHS.bg.shell}${shells}`;
+  if (monitors > 0) s += ` ${GLYPHS.bg.monitor}${monitors}`;
+  return s;
+}
 /**
  * Compact-sequence cell, rendered right after the context slot. An in-flight step
  * shows the spinner + step name; a paused/errored sequence shows the error glyph;

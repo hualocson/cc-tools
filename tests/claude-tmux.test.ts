@@ -6,7 +6,7 @@ import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, for
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
-import { buildRows, formatRow, idleTimerText, isFresh, SELECT_BG, stateText, trackIdle, type Row } from "../bin/cc-status.ts";
+import { buildRows, formatBgCell, formatRow, idleTimerText, isFresh, SELECT_BG, stateText, trackIdle, type Row } from "../bin/cc-status.ts";
 import { GLYPHS } from "../src/glyphs.ts";
 import { mergeHooks } from "../scripts/install.ts";
 
@@ -1374,4 +1374,11 @@ test("bgTaskStart: shell + monitor start lines, else null", () => {
 test("bgTaskEnd: task-notification → task-id, else null", () => {
   expect(bgTaskEnd("<task-notification>\n<task-id>bewrtj35e</task-id>\n<summary>completed (exit code 0)</summary>\n</task-notification>")).toBe("bewrtj35e");
   expect(bgTaskEnd("plain text with no notification")).toBeNull();
+});
+
+test("formatBgCell: empty at 0/0; shell, monitor, and both tokens otherwise", () => {
+  expect(formatBgCell(0, 0)).toBe("");
+  expect(formatBgCell(2, 0)).toBe(` ${GLYPHS.bg.shell}2`);
+  expect(formatBgCell(0, 1)).toBe(` ${GLYPHS.bg.monitor}1`);
+  expect(formatBgCell(2, 1)).toBe(` ${GLYPHS.bg.shell}2 ${GLYPHS.bg.monitor}1`);
 });
