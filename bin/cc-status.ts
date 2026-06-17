@@ -1423,6 +1423,12 @@ async function compactKey(): Promise<void> {
     render();
     return;
   }
+  const inFlight = compactDriver.renderStep(row.paneId);
+  if (inFlight) {
+    state.flash = `compact already ${inFlight} — x to abort first`;
+    render();
+    return;
+  }
   if (!row.armed) {
     state.flash = "context below 30% — nothing to compact yet";
     render();
