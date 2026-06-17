@@ -972,22 +972,22 @@ test("formatRow: flat row shows the PR fragment after the git cluster", () => {
     pr: { number: 704, ci: "pass" },
   });
   const lines = formatRow(r, false, 120);
-  expect(stripAnsi(lines[0])).toContain(`${GLYPHS.ci.pass}#704`);
+  expect(stripAnsi(lines[0])).toContain(`${GLYPHS.ci.pass}${GLYPHS.pr}704`);
   expect(stripAnsi(lines[0])).toContain("↑2");
 });
 
 test("formatRow: no PR → no fragment", () => {
   const r = flatRow({ state: "idle", git: { branch: "x", dirty: 1, ahead: 0, behind: 0, hasUpstream: false, originUrl: null }, pr: null });
   const lines = formatRow(r, false, 120);
-  // label is "demo" (no #), git has no #, so no # should appear at all
-  expect(stripAnsi(lines[0])).not.toContain("#");
+  // no PR → the PR glyph never appears
+  expect(stripAnsi(lines[0])).not.toContain(GLYPHS.pr);
 });
 
 test("formatRow: failing PR fragment is colored red", () => {
   const r = flatRow({ state: "idle", git: { branch: "x", dirty: 0, ahead: 0, behind: 0, hasUpstream: true, originUrl: "git@github.com:o/r.git" }, pr: { number: 5, ci: "fail" } });
   const line = formatRow(r, false, 120)[0];
   expect(line).toContain("\x1b[31m");
-  expect(stripAnsi(line)).toContain(`${GLYPHS.ci.fail}#5`);
+  expect(stripAnsi(line)).toContain(`${GLYPHS.ci.fail}${GLYPHS.pr}5`);
 });
 
 test("formatHeader: shows the PR fragment (uncolored glyph) in the meta cluster", () => {
@@ -997,20 +997,20 @@ test("formatHeader: shows the PR fragment (uncolored glyph) in the meta cluster"
       pr: { number: 710, ci: "pending" } },
     120,
   );
-  expect(stripAnsi(line)).toContain(`${GLYPHS.ci.pending}#710`);
+  expect(stripAnsi(line)).toContain(`${GLYPHS.ci.pending}${GLYPHS.pr}710`);
 });
 
 test("formatRow: pending PR fragment is colored yellow", () => {
   const r = flatRow({ state: "idle", git: { branch: "x", dirty: 0, ahead: 0, behind: 0, hasUpstream: true, originUrl: "git@github.com:o/r.git" }, pr: { number: 9, ci: "pending" } });
   const line = formatRow(r, false, 120)[0];
   expect(line).toContain("\x1b[33m");
-  expect(stripAnsi(line)).toContain(`${GLYPHS.ci.pending}#9`);
+  expect(stripAnsi(line)).toContain(`${GLYPHS.ci.pending}${GLYPHS.pr}9`);
 });
 
-test("formatRow: none CI (PR, no checks) → bare #number, no color escape", () => {
+test("formatRow: none CI (PR, no checks) → PR glyph + number, no color escape", () => {
   const r = flatRow({ state: "idle", git: { branch: "x", dirty: 0, ahead: 0, behind: 0, hasUpstream: true, originUrl: "git@github.com:o/r.git" }, pr: { number: 12, ci: "none" } });
   const line = formatRow(r, false, 120)[0];
-  expect(stripAnsi(line)).toContain("#12");
+  expect(stripAnsi(line)).toContain(`${GLYPHS.pr}12`);
   expect(line).not.toContain("\x1b[32m");
   expect(line).not.toContain("\x1b[31m");
   expect(line).not.toContain("\x1b[33m");
@@ -1019,6 +1019,6 @@ test("formatRow: none CI (PR, no checks) → bare #number, no color escape", () 
 test("formatRow: PR fragment truncated off a narrow row emits no CI color", () => {
   const r = flatRow({ state: "idle", git: { branch: "x", dirty: 0, ahead: 0, behind: 0, hasUpstream: true, originUrl: "git@github.com:o/r.git" }, pr: { number: 704, ci: "pass" } });
   const line = formatRow(r, false, 10)[0]; // too narrow for the fragment to survive
-  expect(stripAnsi(line)).not.toContain("#704");
+  expect(stripAnsi(line)).not.toContain(`${GLYPHS.pr}704`);
   expect(line).not.toContain("\x1b[32m"); // no green misfire onto leftover text
 });
