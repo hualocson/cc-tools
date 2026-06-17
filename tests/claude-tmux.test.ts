@@ -655,12 +655,20 @@ test("formatRow: bg tokens sit contiguously right after the ctx % (placement)", 
   expect(plain).toMatch(new RegExp(`45%\\s+${GLYPHS.bg.shell}2\\s+${GLYPHS.bg.monitor}1`));
 });
 
-test("formatRow: a bg row never overruns a narrow terminal", () => {
+test("formatRow: a narrow row reserves room for bg tokens and never overruns", () => {
   const r: Row = { ...row("%1", "idle"), label: "a-very-long-session-label-that-would-overflow", ctxPct: 88, ctxBand: "redBold", bgShellCount: 9, bgMonitorCount: 9 };
-  for (const cols of [80, 40, 20, 12]) {
+  for (const cols of [80, 40, 30, 20, 12]) {
     const [l1] = formatRow(r, false, cols);
     const plain = l1.replace(/\x1b\[[0-9;]*m/g, "");
-    expect([...plain].length).toBeLessThanOrEqual(cols); // code-point width is the renderer's budget unit
+    expect([...plain].length).toBeLessThanOrEqual(cols); // never overruns (code points are the budget unit)
+  }
+  // At a width where the long name must be truncated, the tokens still survive —
+  // this is what the `- bgW` name-budget reservation buys (drop it and the tokens
+  // get truncated off the end of `left`).
+  for (const cols of [40, 30]) {
+    const plain = formatRow(r, false, cols)[0].replace(/\x1b\[[0-9;]*m/g, "");
+    expect(plain).toContain(`${GLYPHS.bg.shell}9`);
+    expect(plain).toContain(`${GLYPHS.bg.monitor}9`);
   }
 });
 
