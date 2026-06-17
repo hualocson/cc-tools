@@ -24,26 +24,20 @@ export interface Pane {
   ephemeral?: boolean; // @cc_ephemeral set by cc-status spawn; true = auto-close window
 }
 
-/** A worktree's git working-tree status: branch, changed-file count, ahead/behind base. */
+/** A worktree's git working-tree status: branch + changed-file count. */
 export interface GitState {
   branch: string | null; // `git branch --show-current`; null on detached HEAD
   dirty: number; // count of `git status --porcelain` entries (staged + unstaged + untracked)
-  ahead: number; // commits on HEAD not in the base branch (main/master)
-  behind: number; // commits on the base branch not in HEAD
   hasUpstream: boolean; // an origin/<branch> tracking ref exists (gates the PR sweep)
   originUrl: string | null; // `git remote get-url origin`, or null when no origin
 }
 
 /**
- * Compact "✎N ↑A ↓B" read-out, each field shown only when non-zero, "" when clean
- * and level with the base. Glyphs live in GLYPHS.git (see src/glyphs.ts). Pure.
+ * Compact "<dirty-glyph>N" read-out of the uncommitted-change count, "" when the
+ * tree is clean. Glyph lives in GLYPHS.git.dirty (see src/glyphs.ts). Pure.
  */
 export function formatGitState(g: GitState): string {
-  const parts: string[] = [];
-  if (g.dirty > 0) parts.push(`${GLYPHS.git.dirty}${g.dirty}`);
-  if (g.ahead > 0) parts.push(`${GLYPHS.git.ahead}${g.ahead}`);
-  if (g.behind > 0) parts.push(`${GLYPHS.git.behind}${g.behind}`);
-  return parts.join(" ");
+  return g.dirty > 0 ? `${GLYPHS.git.dirty}${g.dirty}` : "";
 }
 
 /** CI health of a PR's checks, collapsed from a gh statusCheckRollup. */
@@ -176,9 +170,7 @@ export function ctxBand(pct: number): CtxBand {
 
 /**
  * Git working-tree status for a worktree `path`, or null when `path` is not a git
- * work tree / git is unavailable. `dirty` = porcelain entry count; ahead/behind are
- * measured against the base branch (`main`, else `master`) via
- * `rev-list --left-right --count <base>...HEAD` and are 0 when no base exists.
+ * work tree / git is unavailable. `dirty` = porcelain entry count.
  */
 export async function gitState(path: string): Promise<GitState | null> {
   const status = await run(["git", "-C", path, "status", "--porcelain"]);
@@ -188,24 +180,6 @@ export async function gitState(path: string): Promise<GitState | null> {
   const branchOut = await run(["git", "-C", path, "branch", "--show-current"]);
   const branch = branchOut && branchOut.trim() ? branchOut.trim() : null; // empty = detached HEAD
 
-  let base: string | null = null;
-  for (const b of ["main", "master"]) {
-    if ((await run(["git", "-C", path, "rev-parse", "--verify", "--quiet", b])) !== null) {
-      base = b;
-      break;
-    }
-  }
-  let ahead = 0;
-  let behind = 0;
-  if (base) {
-    const counts = await run(["git", "-C", path, "rev-list", "--left-right", "--count", `${base}...HEAD`]);
-    if (counts) {
-      const [b, a] = counts.trim().split(/\s+/).map(Number);
-      behind = Number.isFinite(b) ? b : 0;
-      ahead = Number.isFinite(a) ? a : 0;
-    }
-  }
-
   // Cheap local gate fields for the PR sweep: does origin/<branch> exist, and what
   // is origin's URL. Both are local git calls — no network.
   const hasUpstream =
@@ -214,7 +188,7 @@ export async function gitState(path: string): Promise<GitState | null> {
   const originUrlRaw = await run(["git", "-C", path, "remote", "get-url", "origin"]);
   const originUrl = originUrlRaw && originUrlRaw.trim() ? originUrlRaw.trim() : null;
 
-  return { branch, dirty, ahead, behind, hasUpstream, originUrl };
+  return { branch, dirty, hasUpstream, originUrl };
 }
 
 /** A user-facing error: tools print its message with their name and exit 1. */

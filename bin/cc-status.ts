@@ -297,7 +297,7 @@ export function stateText(s: Row["state"], timer: string | null, fresh = false):
 }
 
 /**
- * A bold session-group header, e.g. "bp#710  ✎3 ↑2  ·  3 panes · 1 busy". It
+ * A bold session-group header, e.g. "bp#710  <branch> <dirty>3  ·  3 panes · 1 busy". It
  * carries the worktree-level facts shared by every pane — git status and the pane
  * count/state tally — so the grouped child lines below can stay compact. Indented to
  * NAME_COL so its session name lines up with the flat rows' SESSION column (the STATE
@@ -399,7 +399,7 @@ function styleRow1(
  * Render one session into 2–3 physical lines (returned in order; `itemHeight` must
  * agree). A FLAT (single-pane) session is line 1 = a colored fixed-width STATE column
  * ("<symbol> <label>", e.g. "<glyph> busy") + selection marker + SESSION label (left) + a
- * right-aligned dimmed metrics cluster (branch glyph, then git `✎↑↓`). The doing-lines
+ * right-aligned dimmed metrics cluster (branch glyph, then the git dirty count). The doing-lines
  * follow, dim and indented to the SESSION column:
  *   - busy WITH a prompt → TWO lines: line 2 = `<glyph> <user prompt>` (+ elapsed
  *     flush-right), line 3 = `<spinner> <live agent action>`. So a scan reads "what it

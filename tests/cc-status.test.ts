@@ -91,7 +91,7 @@ test("formatRow: a busy row shows the elapsed timer on line 2 with the doing-lin
 });
 
 test("formatRow: a busy row colors the gutter glyph blue, dims the metrics", () => {
-  const [l1] = formatRow(row({ state: "busy", timer: "53s", git: { dirty: 1, ahead: 0, behind: 0 } }), false, 80);
+  const [l1] = formatRow(row({ state: "busy", timer: "53s", git: { dirty: 1 } }), false, 80);
   expect(l1).toContain(`\x1b[34m${GLYPHS.state.busy}`); // blue wraps the leading gutter glyph
   expect(l1).toContain("\x1b[2m"); // git metrics cluster dimmed
   expect(l1).not.toContain(SELECT_BG); // not selected → no background stripe
@@ -248,8 +248,8 @@ test("formatHeader: bold session summary with pane count and state tally", () =>
 });
 
 test("formatHeader: carries the shared worktree git status", () => {
-  const h = formatHeader({ session: "bp#710", count: 2, busy: 0, waiting: 0, git: { dirty: 3, ahead: 2, behind: 0 } }, 80);
-  expect(h).toContain("✎3 ↑2"); // git shown once on the header, not per child
+  const h = formatHeader({ session: "bp#710", count: 2, busy: 0, waiting: 0, git: { dirty: 3 } }, 80);
+  expect(h).toContain(`${GLYPHS.git.dirty}3`); // git shown once on the header, not per child
   expect(h).toContain("2 panes");
 });
 
@@ -428,7 +428,7 @@ test("formatRow: flat row shows the key in the label and the branch in metrics",
     row({
       session: "bp#712--dev-chore-enhance-spec-721",
       label: "bp#712--dev-chore-enhance-spec-721",
-      git: { branch: "dev-chore-enhance-spec-721", dirty: 0, ahead: 0, behind: 0 },
+      git: { branch: "dev-chore-enhance-spec-721", dirty: 0 },
     }),
     false,
     80,
@@ -442,12 +442,12 @@ test("formatRow: flat row shows the key in the label and the branch in metrics",
 test("formatHeader: header shows the key and the shared branch in the metrics", () => {
   const line = formatHeader(
     { session: "bp#712--dev-chore-enhance-spec-721", count: 2, busy: 1, waiting: 0,
-      git: { branch: "dev-chore-enhance-spec-721", dirty: 3, ahead: 2, behind: 0 } },
+      git: { branch: "dev-chore-enhance-spec-721", dirty: 3 } },
     80,
   );
   expect(line).toContain("bp#712");
   expect(line).toContain(`${GLYPHS.git.branch} dev-chore-enhance-spec-721`); // branch verbatim
-  expect(line).toContain("✎3 ↑2");            // git state still present
+  expect(line).toContain(`${GLYPHS.git.dirty}3`); // git state still present
   expect(line).toContain("2 panes · 1 busy"); // tally still appended
 });
 
@@ -599,27 +599,26 @@ test("scrollIndicator: formats the 1-based window position", () => {
 });
 
 test("formatRow: git status sits in the right metrics cluster, after the gutter", () => {
-  const [l1, l2] = formatRow(row({ state: "busy", timer: "5s", git: { dirty: 3, ahead: 2, behind: 0 } }), false, 80);
-  expect(l1).toContain("✎3 ↑2");
+  const [l1, l2] = formatRow(row({ state: "busy", timer: "5s", git: { dirty: 3 } }), false, 80);
+  expect(l1).toContain(`${GLYPHS.git.dirty}3`);
   const plain = l1.replace(/\x1b\[[0-9;]*m/g, "");
-  expect(plain.indexOf(GLYPHS.state.busy)).toBeLessThan(plain.indexOf("✎3")); // gutter glyph precedes git
+  expect(plain.indexOf(GLYPHS.state.busy)).toBeLessThan(plain.indexOf(`${GLYPHS.git.dirty}3`)); // gutter glyph precedes git
   expect(l1).not.toContain("5s"); // elapsed no longer on line 1 (Variant C)
   expect(l2).toContain("5s"); // elapsed pairs with the doing-line on line 2
 });
 
 test("formatRow: a clean git state shows no git glyphs", () => {
-  const [l1] = formatRow(row({ git: { dirty: 0, ahead: 0, behind: 0 } }), false, 80);
-  expect(l1).not.toContain("✎");
-  expect(l1).not.toContain("↑");
+  const [l1] = formatRow(row({ git: { dirty: 0 } }), false, 80);
+  expect(l1).not.toContain(GLYPHS.git.dirty);
 });
 
 test("formatRow: a fresh idle row with git greens the STATE column, not git", () => {
-  const r = row({ state: "idle", fresh: true, timer: null, git: { dirty: 1, ahead: 0, behind: 0 } });
+  const r = row({ state: "idle", fresh: true, timer: null, git: { dirty: 1 } });
   const [l1] = formatRow(r, false, 80);
   expect(l1).toContain("\x1b[32m\u{F04B2}"); // green opens on the STATE column's fresh glyph
   const greened = l1.slice(l1.indexOf("\x1b[32m"), l1.indexOf("\x1b[0m"));
   expect(greened).toContain("idle"); // the whole "<glyph> idle" label is greened, not just the glyph
-  expect(l1).toContain("✎1"); // git rendered (dimmed), not greened
+  expect(l1).toContain(`${GLYPHS.git.dirty}1`); // git rendered (dimmed), not greened
 });
 
 test("formatRow: a busy pane shows the glyph+prompt, overriding the live action", () => {
@@ -757,7 +756,7 @@ test("filterRows: empty query returns rows unchanged, original order", () => {
 
 test("filterRows: matches across label, session, branch, path", () => {
   const byBranch = row({ paneId: "%b", label: "x", session: "x", path: "/x",
-    git: { branch: "feature-login", dirty: 0, ahead: 0, behind: 0 } });
+    git: { branch: "feature-login", dirty: 0 } });
   const byPath = row({ paneId: "%p", label: "y", session: "y", path: "/home/me/payments" });
   const rows = [byBranch, byPath];
   expect(filterRows(rows, "login").map((r) => r.paneId)).toEqual(["%b"]);
@@ -968,16 +967,16 @@ const stripAnsi = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
 test("formatRow: flat row shows the PR fragment after the git cluster", () => {
   const r = flatRow({
     state: "idle",
-    git: { branch: "feat/x", dirty: 0, ahead: 2, behind: 0, hasUpstream: true, originUrl: "git@github.com:o/r.git" },
+    git: { branch: "feat/x", dirty: 2, hasUpstream: true, originUrl: "git@github.com:o/r.git" },
     pr: { number: 704, ci: "pass" },
   });
   const lines = formatRow(r, false, 120);
   expect(stripAnsi(lines[0])).toContain(`${GLYPHS.ci.pass}704`);
-  expect(stripAnsi(lines[0])).toContain("↑2");
+  expect(stripAnsi(lines[0])).toContain(`${GLYPHS.git.dirty}2`);
 });
 
 test("formatRow: no PR → no fragment", () => {
-  const r = flatRow({ state: "idle", git: { branch: "x", dirty: 1, ahead: 0, behind: 0, hasUpstream: false, originUrl: null }, pr: null });
+  const r = flatRow({ state: "idle", git: { branch: "x", dirty: 1, hasUpstream: false, originUrl: null }, pr: null });
   const lines = formatRow(r, false, 120);
   // no PR → no CI status glyph appears
   expect(stripAnsi(lines[0])).not.toContain(GLYPHS.ci.pass);
@@ -986,7 +985,7 @@ test("formatRow: no PR → no fragment", () => {
 });
 
 test("formatRow: failing PR fragment is colored red", () => {
-  const r = flatRow({ state: "idle", git: { branch: "x", dirty: 0, ahead: 0, behind: 0, hasUpstream: true, originUrl: "git@github.com:o/r.git" }, pr: { number: 5, ci: "fail" } });
+  const r = flatRow({ state: "idle", git: { branch: "x", dirty: 0, hasUpstream: true, originUrl: "git@github.com:o/r.git" }, pr: { number: 5, ci: "fail" } });
   const line = formatRow(r, false, 120)[0];
   expect(line).toContain("\x1b[31m");
   expect(stripAnsi(line)).toContain(`${GLYPHS.ci.fail}5`);
@@ -995,7 +994,7 @@ test("formatRow: failing PR fragment is colored red", () => {
 test("formatHeader: pending PR fragment is colored yellow, like the flat row", () => {
   const line = formatHeader(
     { session: "bp#710", count: 3, busy: 1, waiting: 0,
-      git: { branch: "feat/x", dirty: 3, ahead: 2, behind: 0, hasUpstream: true, originUrl: "git@github.com:o/r.git" },
+      git: { branch: "feat/x", dirty: 3, hasUpstream: true, originUrl: "git@github.com:o/r.git" },
       pr: { number: 710, ci: "pending" } },
     120,
   );
@@ -1007,7 +1006,7 @@ test("formatHeader: pending PR fragment is colored yellow, like the flat row", (
 test("formatHeader: none CI in a header → bare number, no color escape", () => {
   const line = formatHeader(
     { session: "bp#710", count: 2, busy: 0, waiting: 0,
-      git: { branch: "x", dirty: 0, ahead: 0, behind: 0, hasUpstream: true, originUrl: "git@github.com:o/r.git" },
+      git: { branch: "x", dirty: 0, hasUpstream: true, originUrl: "git@github.com:o/r.git" },
       pr: { number: 12, ci: "none" } },
     120,
   );
@@ -1020,7 +1019,7 @@ test("formatHeader: none CI in a header → bare number, no color escape", () =>
 test("formatHeader: PR fragment truncated off a narrow header emits no CI color", () => {
   const line = formatHeader(
     { session: "bp#710", count: 2, busy: 0, waiting: 0,
-      git: { branch: "x", dirty: 0, ahead: 0, behind: 0, hasUpstream: true, originUrl: "git@github.com:o/r.git" },
+      git: { branch: "x", dirty: 0, hasUpstream: true, originUrl: "git@github.com:o/r.git" },
       pr: { number: 704, ci: "pass" } },
     14, // too narrow for the fragment to survive
   );
@@ -1029,14 +1028,14 @@ test("formatHeader: PR fragment truncated off a narrow header emits no CI color"
 });
 
 test("formatRow: pending PR fragment is colored yellow", () => {
-  const r = flatRow({ state: "idle", git: { branch: "x", dirty: 0, ahead: 0, behind: 0, hasUpstream: true, originUrl: "git@github.com:o/r.git" }, pr: { number: 9, ci: "pending" } });
+  const r = flatRow({ state: "idle", git: { branch: "x", dirty: 0, hasUpstream: true, originUrl: "git@github.com:o/r.git" }, pr: { number: 9, ci: "pending" } });
   const line = formatRow(r, false, 120)[0];
   expect(line).toContain("\x1b[33m");
   expect(stripAnsi(line)).toContain(`${GLYPHS.ci.pending}9`);
 });
 
 test("formatRow: none CI (PR, no checks) → bare number, no color escape", () => {
-  const r = flatRow({ state: "idle", git: { branch: "x", dirty: 0, ahead: 0, behind: 0, hasUpstream: true, originUrl: "git@github.com:o/r.git" }, pr: { number: 12, ci: "none" } });
+  const r = flatRow({ state: "idle", git: { branch: "x", dirty: 0, hasUpstream: true, originUrl: "git@github.com:o/r.git" }, pr: { number: 12, ci: "none" } });
   const line = formatRow(r, false, 120)[0];
   expect(stripAnsi(line)).toContain("12");
   expect(line).not.toContain("\x1b[32m");
@@ -1045,7 +1044,7 @@ test("formatRow: none CI (PR, no checks) → bare number, no color escape", () =
 });
 
 test("formatRow: PR fragment truncated off a narrow row emits no CI color", () => {
-  const r = flatRow({ state: "idle", git: { branch: "x", dirty: 0, ahead: 0, behind: 0, hasUpstream: true, originUrl: "git@github.com:o/r.git" }, pr: { number: 704, ci: "pass" } });
+  const r = flatRow({ state: "idle", git: { branch: "x", dirty: 0, hasUpstream: true, originUrl: "git@github.com:o/r.git" }, pr: { number: 704, ci: "pass" } });
   const line = formatRow(r, false, 10)[0]; // too narrow for the fragment to survive
   expect(stripAnsi(line)).not.toContain("704");
   expect(line).not.toContain("\x1b[32m"); // no green misfire onto leftover text

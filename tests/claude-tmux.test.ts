@@ -627,21 +627,12 @@ test("formatRow grouped: shows doing instead of title", () => {
   expect(l1).toContain("Grep  validateSession");
 });
 
-test("formatGitState: clean tree level with base renders empty", () => {
-  expect(formatGitState({ dirty: 0, ahead: 0, behind: 0, hasUpstream: false, originUrl: null })).toBe("");
+test("formatGitState: clean tree renders empty", () => {
+  expect(formatGitState({ dirty: 0, hasUpstream: false, originUrl: null })).toBe("");
 });
 
-test("formatGitState: dirty only", () => {
-  expect(formatGitState({ dirty: 3, ahead: 0, behind: 0, hasUpstream: false, originUrl: null })).toBe("✎3");
-});
-
-test("formatGitState: ahead only / behind only", () => {
-  expect(formatGitState({ dirty: 0, ahead: 2, behind: 0, hasUpstream: false, originUrl: null })).toBe("↑2");
-  expect(formatGitState({ dirty: 0, ahead: 0, behind: 1, hasUpstream: false, originUrl: null })).toBe("↓1");
-});
-
-test("formatGitState: dirty + ahead + behind, in that order", () => {
-  expect(formatGitState({ dirty: 3, ahead: 2, behind: 1, hasUpstream: false, originUrl: null })).toBe("✎3 ↑2 ↓1");
+test("formatGitState: dirty count", () => {
+  expect(formatGitState({ dirty: 3, hasUpstream: false, originUrl: null })).toBe(`${GLYPHS.git.dirty}3`);
 });
 
 test("gitState: returns null for a non-git directory", async () => {
@@ -664,8 +655,6 @@ test("gitState: counts dirty entries in a git work tree", async () => {
     const g = await gitState(dir);
     expect(g).not.toBe(null);
     expect(g!.dirty).toBe(1);
-    expect(typeof g!.ahead).toBe("number");
-    expect(typeof g!.behind).toBe("number");
     expect(g!.hasUpstream).toBe(false);
     expect(g!.originUrl).toBeNull();
   } finally {
