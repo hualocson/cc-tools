@@ -787,6 +787,24 @@ export function renderFrame(visible: DisplayLine[], cursorPane: string, cols: nu
 }
 
 /**
+ * Sort rank for a pane state — higher is more urgent. Drives the always-on
+ * state-priority session ordering: waiting (blocking prompt) > busy > idle >
+ * unknown (first-frame placeholder). Pure.
+ */
+export function stateRank(s: Row["state"]): number {
+  switch (s) {
+    case "waiting":
+      return 3;
+    case "busy":
+      return 2;
+    case "idle":
+      return 1;
+    case "unknown":
+      return 0;
+  }
+}
+
+/**
  * Panes + captured screens → sorted Row[]. Identity is the pane id, so two
  * Claudes in the same session stay distinct. Sorted by session name then window
  * (stable, so a pane-tracked cursor stays put across refreshes). When a session

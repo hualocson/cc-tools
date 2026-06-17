@@ -25,6 +25,7 @@ import {
   spawnPopupArgs,
   compactPopupArgs,
   fishPath,
+  stateRank,
   type DisplayLine,
   type Row,
 } from "../bin/cc-status.ts";
@@ -1165,4 +1166,10 @@ describe("compactPopupArgs", () => {
     expect(script).toContain("clear");
     expect(script).toContain("resume");
   });
+});
+
+test("stateRank: waiting > busy > idle > unknown", () => {
+  expect(stateRank("waiting")).toBeGreaterThan(stateRank("busy"));
+  expect(stateRank("busy")).toBeGreaterThan(stateRank("idle"));
+  expect(stateRank("idle")).toBeGreaterThan(stateRank("unknown"));
 });
