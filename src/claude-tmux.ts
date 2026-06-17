@@ -612,8 +612,8 @@ export interface TailInfo {
   errors: number; // trailing consecutive tool_result.is_error===true count
   ctxTokens: number; // input-side tokens of the latest assistant message (0 until first seen)
   model: string | null; // model id of the latest assistant message (drives the window size)
-  bgShellCount: number; // live background shells (started − ended) for this session
-  bgMonitorCount: number; // live Monitors (started − ended) for this session
+  bgShellIds: string[]; // candidate background-shell task ids (started − ended); liveness filters to running
+  bgMonitorIds: string[]; // candidate Monitor task ids (started − ended); liveness filters to running
 }
 
 /** Mutable fold state for streaming a transcript; accInfo projects it. */
@@ -625,8 +625,8 @@ export interface TailAcc {
   errors: number;
   ctxTokens: number; // recomputed from each assistant message's usage (latest wins)
   model: string | null;
-  bgShells: Set<string>; // live background-shell task ids
-  bgMonitors: Set<string>; // live Monitor task ids
+  bgShells: Set<string>; // candidate background-shell task ids (started, not yet ended in transcript)
+  bgMonitors: Set<string>; // candidate Monitor task ids (started, not yet ended in transcript)
 }
 
 export function emptyTailAcc(): TailAcc {
@@ -692,6 +692,79 @@ export function bgTaskStart(text: string): { kind: "shell" | "monitor"; id: stri
 export function bgTaskEnd(text: string): string | null {
   const m = text.match(/<task-notification>[\s\S]*?<task-id>([\w-]+)<\/task-id>/);
   return m ? m[1] : null;
+}
+
+/**
+ * The /tmp tasks dir for a session transcript — where Claude Code writes a
+ * `<id>.output` file per background task. Mirrors its layout:
+ * `/private/tmp/claude-<uid>/<projectDir>/<sessionId>/tasks`, with projectDir +
+ * sessionId taken straight from the transcript path
+ * (`…/projects/<projectDir>/<sessionId>.jsonl`). null if the path doesn't match
+ * that shape (e.g. a subagent sidechain transcript). macOS layout. Pure given uid.
+ */
+export function bgTasksDir(transcriptPath: string, uid: number): string | null {
+  const m = transcriptPath.match(/\/projects\/([^/]+)\/([^/]+)\.jsonl$/);
+  return m ? `/private/tmp/claude-${uid}/${m[1]}/${m[2]}/tasks` : null;
+}
+
+/**
+ * From `lsof -Fn` output, the subset of `ids` whose `<id>.output` file appears as
+ * an open-file (`n…`) record — i.e. a live process is holding it (still running).
+ * Pure: just parses the lsof field output. See liveBgTaskIds for the I/O wrapper.
+ */
+export function parseLsofLiveIds(lsofOut: string | null, ids: Set<string>): Set<string> {
+  const live = new Set<string>();
+  if (!lsofOut) return live;
+  for (const line of lsofOut.split("\n")) {
+    if (line[0] !== "n") continue; // lsof -F name record
+    const m = line.match(/\/([\w-]+)\.output$/);
+    if (m && ids.has(m[1])) live.add(m[1]);
+  }
+  return live;
+}
+
+/**
+ * Of the given background-task ids, those still RUNNING — determined by whether
+ * their `<id>.output` file under tasksDir is currently held open by a live process
+ * (a finished task's file is closed). One targeted `lsof` over just those files
+ * (fast — names specific paths, not a full scan). Empty set if lsof is missing or
+ * nothing is open. This is the authoritative "running now" signal (the transcript
+ * is not — many completions are never recorded there).
+ */
+export async function liveBgTaskIds(tasksDir: string, ids: string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const files = ids.map((id) => `${tasksDir}/${id}.output`);
+  // Not run(): lsof exits 1 whenever ANY named file is not open (the common case —
+  // most candidates have finished), yet still prints the open ones on stdout. So
+  // capture stdout regardless of exit code; "" on a missing lsof / spawn failure.
+  let out = "";
+  try {
+    const proc = Bun.spawn(["lsof", "-Fn", "--", ...files], { stdout: "pipe", stderr: "ignore" });
+    out = await new Response(proc.stdout).text();
+    await proc.exited;
+  } catch {
+    out = "";
+  }
+  return parseLsofLiveIds(out, new Set(ids));
+}
+
+/** Live background-task counts split by kind. */
+export interface BgCounts {
+  shells: number;
+  monitors: number;
+}
+
+/**
+ * Live (running-now) background shell + Monitor counts: of the candidate ids by
+ * kind (from the transcript fold), how many are still running — i.e. have an open
+ * `<id>.output` file under tasksDir. Caller derives tasksDir via bgTasksDir.
+ */
+export async function liveBgCounts(tasksDir: string, shellIds: string[], monitorIds: string[]): Promise<BgCounts> {
+  const live = await liveBgTaskIds(tasksDir, [...shellIds, ...monitorIds]);
+  return {
+    shells: shellIds.filter((id) => live.has(id)).length,
+    monitors: monitorIds.filter((id) => live.has(id)).length,
+  };
 }
 
 /**
@@ -794,9 +867,11 @@ export function foldTail(acc: TailAcc, e: any): void {
       // assistant message repopulates `doing`.
       acc.doing = "";
     }
-    // tool_result blocks (agent-loop shape): trailing-error counting, plus live
-    // background-task tracking (a start adds its id; a <task-notification> for a
-    // tracked id removes it).
+    // tool_result blocks (agent-loop shape): trailing-error counting, plus
+    // candidate background-task tracking (a start adds its id; a recorded
+    // <task-notification> end removes it). Transcript ends are unreliable — many
+    // completions are never recorded — so these are only *candidates*; liveness
+    // (liveBgTaskIds, by open output file) is what filters them to "running".
     if (Array.isArray(content)) {
       for (const c of content) {
         if (c?.type !== "tool_result") continue;
@@ -818,7 +893,7 @@ export function foldTail(acc: TailAcc, e: any): void {
 }
 
 export function accInfo(acc: TailAcc): TailInfo {
-  return { doing: acc.doing, prompt: acc.pendingPrompt, mode: acc.mode, turns: acc.turns, errors: acc.errors, ctxTokens: acc.ctxTokens, model: acc.model, bgShellCount: acc.bgShells.size, bgMonitorCount: acc.bgMonitors.size };
+  return { doing: acc.doing, prompt: acc.pendingPrompt, mode: acc.mode, turns: acc.turns, errors: acc.errors, ctxTokens: acc.ctxTokens, model: acc.model, bgShellIds: [...acc.bgShells], bgMonitorIds: [...acc.bgMonitors] };
 }
 
 const tailCache = new Map<string, { mtime: number; size: number; offset: number; acc: TailAcc }>();
@@ -848,7 +923,7 @@ async function readTranscriptTail(path: string): Promise<TailInfo> {
     const s = await stat(path);
     st = { mtimeMs: s.mtimeMs, size: s.size };
   } catch {
-    return { doing: "", prompt: "", mode: null, turns: 0, errors: 0, ctxTokens: 0, model: null, bgShellCount: 0, bgMonitorCount: 0 };
+    return { doing: "", prompt: "", mode: null, turns: 0, errors: 0, ctxTokens: 0, model: null, bgShellIds: [], bgMonitorIds: [] };
   }
   let entry = tailCache.get(path);
   if (entry && entry.mtime === st.mtimeMs && entry.size === st.size) {

@@ -2,7 +2,7 @@
 // Creates throwaway tmux sessions (named cctest-*) and tears them down after.
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isClaudeProcess, parseProcTable, findClaudeRoots, isWaitingPrompt, newestJsonl, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, setPaneTranscript, transcriptPathFromEvent, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, emptyTailAcc, foldTail, accInfo, parseTailLine, parseTranscriptTail, cleanPrompt, modelWindow, ctxPct, ctxBand, armCompact, collapseRollup, repoSlug, formatPrState, handoffPathFor, toolResultText, bgTaskStart, bgTaskEnd, type GitState, type Pane, type CtxBand, type CiState, type PrState } from "../src/claude-tmux.ts";
+import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isClaudeProcess, parseProcTable, findClaudeRoots, isWaitingPrompt, newestJsonl, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, setPaneTranscript, transcriptPathFromEvent, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, emptyTailAcc, foldTail, accInfo, parseTailLine, parseTranscriptTail, cleanPrompt, modelWindow, ctxPct, ctxBand, armCompact, collapseRollup, repoSlug, formatPrState, handoffPathFor, toolResultText, bgTaskStart, bgTaskEnd, bgTasksDir, parseLsofLiveIds, liveBgTaskIds, liveBgCounts, type GitState, type Pane, type CtxBand, type CiState, type PrState } from "../src/claude-tmux.ts";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
@@ -1044,27 +1044,27 @@ test("foldTail: background shell start adds, task-notification removes", () => {
   foldTail(acc, { type: "user", message: { role: "user", content: [
     { type: "tool_result", tool_use_id: "t1", content: "Command running in background with ID: bshell1. Output is being written to: /tmp/x.output" },
   ] } });
-  expect(accInfo(acc).bgShellCount).toBe(1);
-  expect(accInfo(acc).bgMonitorCount).toBe(0);
+  expect(accInfo(acc).bgShellIds).toEqual(["bshell1"]);
+  expect(accInfo(acc).bgMonitorIds).toEqual([]);
   foldTail(acc, { type: "user", message: { role: "user", content: [
     { type: "tool_result", tool_use_id: "t2", content: "<task-notification>\n<task-id>bshell1</task-id>\n<summary>completed (exit code 0)</summary>\n</task-notification>" },
   ] } });
-  expect(accInfo(acc).bgShellCount).toBe(0);
+  expect(accInfo(acc).bgShellIds).toEqual([]);
 });
 
-test("foldTail: Monitor start adds to bgMonitorCount, notification removes", () => {
+test("foldTail: Monitor start adds a candidate monitor id, notification removes it", () => {
   const acc = emptyTailAcc();
   foldTail(acc, { type: "user", message: { role: "user", content: [
     { type: "tool_result", tool_use_id: "t1", content: "Monitor started (task bmon1, timeout 1200000ms). You will be notified" },
   ] } });
-  expect(accInfo(acc).bgMonitorCount).toBe(1);
+  expect(accInfo(acc).bgMonitorIds).toEqual(["bmon1"]);
   foldTail(acc, { type: "user", message: { role: "user", content: [
     { type: "tool_result", tool_use_id: "t2", content: "<task-notification>\n<task-id>bmon1</task-id>\n<summary>Monitor event</summary>\n</task-notification>" },
   ] } });
-  expect(accInfo(acc).bgMonitorCount).toBe(0);
+  expect(accInfo(acc).bgMonitorIds).toEqual([]);
 });
 
-test("foldTail: repeated completion notification is idempotent (no negative count)", () => {
+test("foldTail: repeated end notification is idempotent (candidate id stays removed)", () => {
   const acc = emptyTailAcc();
   foldTail(acc, { type: "user", message: { role: "user", content: [
     { type: "tool_result", content: "Command running in background with ID: bshell1. /tmp" },
@@ -1074,26 +1074,26 @@ test("foldTail: repeated completion notification is idempotent (no negative coun
   ] } };
   foldTail(acc, end);
   foldTail(acc, end); // BashOutput re-poll re-reports completion
-  expect(accInfo(acc).bgShellCount).toBe(0);
+  expect(accInfo(acc).bgShellIds).toEqual([]);
 });
 
-test("foldTail: concurrent same-kind tasks count independently; ending one keeps the other", () => {
+test("foldTail: concurrent same-kind candidates track independently; ending one keeps the other", () => {
   const acc = emptyTailAcc();
   const startResult = (text: string) => ({ type: "user", message: { role: "user", content: [{ type: "tool_result", content: text }] } });
   foldTail(acc, startResult("Command running in background with ID: bshell1. /tmp"));
   foldTail(acc, startResult("Command running in background with ID: bshell2. /tmp"));
   foldTail(acc, startResult("Monitor started (task bmon1, timeout 1000ms)."));
-  expect(accInfo(acc).bgShellCount).toBe(2);
-  expect(accInfo(acc).bgMonitorCount).toBe(1);
+  expect(accInfo(acc).bgShellIds).toEqual(["bshell1", "bshell2"]);
+  expect(accInfo(acc).bgMonitorIds).toEqual(["bmon1"]);
   // Ending one shell leaves the other shell and the unrelated monitor untouched.
   foldTail(acc, startResult("<task-notification>\n<task-id>bshell1</task-id>\n</task-notification>"));
-  expect(accInfo(acc).bgShellCount).toBe(1);
-  expect(accInfo(acc).bgMonitorCount).toBe(1);
+  expect(accInfo(acc).bgShellIds).toEqual(["bshell2"]);
+  expect(accInfo(acc).bgMonitorIds).toEqual(["bmon1"]);
 });
 
-test("accInfo: empty acc reports zero background counts", () => {
-  expect(accInfo(emptyTailAcc()).bgShellCount).toBe(0);
-  expect(accInfo(emptyTailAcc()).bgMonitorCount).toBe(0);
+test("accInfo: empty acc reports no candidate background ids", () => {
+  expect(accInfo(emptyTailAcc()).bgShellIds).toEqual([]);
+  expect(accInfo(emptyTailAcc()).bgMonitorIds).toEqual([]);
 });
 
 test("parseTailLine tolerates blank and garbage", () => {
@@ -1144,7 +1144,7 @@ test("parseTranscriptTail: extracts doing, mtime-gates, reads only the delta", a
 
 test("parseTranscriptTail: missing file → empty TailInfo", async () => {
   const info = await parseTranscriptTail(join(tmpdir(), "nope-" + process.pid, "x.jsonl"));
-  expect(info).toEqual({ doing: "", prompt: "", mode: null, turns: 0, errors: 0, ctxTokens: 0, model: null, bgShellCount: 0, bgMonitorCount: 0 });
+  expect(info).toEqual({ doing: "", prompt: "", mode: null, turns: 0, errors: 0, ctxTokens: 0, model: null, bgShellIds: [], bgMonitorIds: [] });
 });
 
 test("parseTranscriptTail: shrunk file resets and re-parses from top", async () => {
@@ -1419,6 +1419,47 @@ test("bgTaskStart: shell + monitor start lines, else null", () => {
 test("bgTaskEnd: task-notification → task-id, else null", () => {
   expect(bgTaskEnd("<task-notification>\n<task-id>bewrtj35e</task-id>\n<summary>completed (exit code 0)</summary>\n</task-notification>")).toBe("bewrtj35e");
   expect(bgTaskEnd("plain text with no notification")).toBeNull();
+});
+
+test("bgTasksDir: derives the /tmp tasks dir from a main-session transcript, null otherwise", () => {
+  expect(bgTasksDir("/Users/son/.claude/projects/-Users-son-foo/abc-123.jsonl", 501)).toBe("/private/tmp/claude-501/-Users-son-foo/abc-123/tasks");
+  // a subagent sidechain transcript (…/<sessionId>/subagents/agent-x.jsonl) doesn't match
+  expect(bgTasksDir("/Users/son/.claude/projects/-Users-son-foo/abc-123/subagents/agent-x.jsonl", 501)).toBeNull();
+  expect(bgTasksDir("nonsense", 501)).toBeNull();
+});
+
+test("parseLsofLiveIds: keeps only our ids whose .output file appears as an open-name record", () => {
+  const out = [
+    "p1234",
+    "n/private/tmp/claude-501/proj/sess/tasks/bshell1.output",
+    "p5678",
+    "n/private/tmp/claude-501/proj/sess/tasks/bother9.output", // open, but not in our id set
+  ].join("\n");
+  expect([...parseLsofLiveIds(out, new Set(["bshell1", "bmon2"]))]).toEqual(["bshell1"]);
+  expect([...parseLsofLiveIds(null, new Set(["bshell1"]))]).toEqual([]); // lsof unavailable / nothing open
+});
+
+test("liveBgTaskIds + liveBgCounts: a held-open output file reads as running, a closed one does not", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cc-bg-"));
+  const liveFile = join(dir, "blive1.output");
+  const deadFile = join(dir, "bdead1.output");
+  writeFileSync(liveFile, "");
+  writeFileSync(deadFile, "done"); // exists but no process holds it open
+  // hold liveFile open for writing in a child process (fd 3), then sleep
+  const holder = Bun.spawn(["sh", "-c", `exec 3> "${liveFile}"; sleep 30`]);
+  try {
+    await Bun.sleep(300); // let the child open the fd
+    const live = await liveBgTaskIds(dir, ["blive1", "bdead1"]);
+    expect(live.has("blive1")).toBe(true);
+    expect(live.has("bdead1")).toBe(false);
+    // liveBgCounts classifies the live ids by the shell/monitor lists it's given
+    const counts = await liveBgCounts(dir, ["blive1", "bdead1"], []);
+    expect(counts.shells).toBe(1); // only blive1 is running
+    expect(counts.monitors).toBe(0);
+  } finally {
+    holder.kill();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("formatBgCell: empty at 0/0; shell, monitor, and both tokens otherwise", () => {

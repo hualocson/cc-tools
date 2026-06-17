@@ -21,6 +21,8 @@ import {
   newestJsonl,
   newestTranscriptMtime,
   parseTranscriptTail,
+  liveBgCounts,
+  bgTasksDir,
   type Pane,
   reconcileState,
   requireTmux,
@@ -1319,8 +1321,21 @@ async function refresh(): Promise<void> {
       r.prompt = info ? info.prompt : "";
       r.ctxPct = info ? ctxPct(info.ctxTokens, info.model) : null;
       r.ctxBand = r.ctxPct == null ? "dim" : ctxBand(r.ctxPct);
-      r.bgShellCount = info ? info.bgShellCount : 0;
-      r.bgMonitorCount = info ? info.bgMonitorCount : 0;
+      // Live (running-now) background-task counts: the transcript gives candidate
+      // ids by kind; an lsof on their output files filters to those still running
+      // (a done task's file is closed, so it stops counting). Only pay the lsof
+      // when this session actually started background work.
+      const bgDir = info && tpath && (info.bgShellIds.length || info.bgMonitorIds.length)
+        ? bgTasksDir(tpath, process.getuid?.() ?? 0)
+        : null;
+      if (info && bgDir) {
+        const bg = await liveBgCounts(bgDir, info.bgShellIds, info.bgMonitorIds);
+        r.bgShellCount = bg.shells;
+        r.bgMonitorCount = bg.monitors;
+      } else {
+        r.bgShellCount = 0;
+        r.bgMonitorCount = 0;
+      }
       r.armed = armCompact(r.ctxPct);
     }),
   );
