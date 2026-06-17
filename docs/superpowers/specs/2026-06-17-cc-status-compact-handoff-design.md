@@ -46,16 +46,19 @@ center with one confirmed keystroke.
 pane ctxPct > 30%        → row arms: compact glyph (intensity by ctxBand)
 press `c` on that row    → styled display-popup confirm ("compact session?")
 confirm (y/Enter)        → compactDriver.begin(pane); hands-off from here:
-  S1  send "/session-handoff before /clear"   done: handoff file mtime fresh AND idle
+  S1  send "/session-handoff"                  done: handoff file mtime fresh AND idle
   S2  send "/clear"                            done: screen settles / idle
   S3  send "/resume-handoff"                   done: idle after reconcile → entry cleared
 mid-sequence `waiting`   → driver PAUSES, hands back to user (no blind next-step)
 per-step timeout / `x`   → abort to error glyph; pane left at safe resting point
 ```
 
-`/session-handoff` is sent with a phrase that signals imminent `/clear` so the
-skill takes its **direct-save path** (no draft/present round-trip) — that is what
-makes step S1 complete hands-off.
+**S1 assumes `/session-handoff` writes the handoff file in that same turn** (its
+direct-save path), because the `fileFresh` signal is what advances the sequence.
+If the skill instead drafts-and-presents and waits without saving, `fileFresh`
+never trips and S1 deadlines to `error` — the fix is to add a trigger phrase to
+the one `command` string in `COMPACT_FLOW` (the single tunable knob), not to
+touch the driver. The bare command is the default; tune it there if needed.
 
 ## Components
 
@@ -108,9 +111,9 @@ interface CompactStepDef {
 
 // EDIT HERE if a skill is renamed — the only place command strings live.
 export const COMPACT_FLOW: CompactStepDef[] = [
-  { name: "handoff", command: "/session-handoff before /clear", done: "fileFresh" },
-  { name: "clear",   command: "/clear",                         done: "idle" },
-  { name: "resume",  command: "/resume-handoff",                done: "idle" },
+  { name: "handoff", command: "/session-handoff", done: "fileFresh" },
+  { name: "clear",   command: "/clear",           done: "idle" },
+  { name: "resume",  command: "/resume-handoff",  done: "idle" },
 ];
 ```
 
