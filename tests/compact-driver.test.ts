@@ -6,6 +6,8 @@ import {
   STEP_DEADLINE_MS,
   SETTLE_MS,
   type DecideInput,
+  CompactDriver,
+  type PaneLifecycle,
 } from "../src/compact-driver.ts";
 
 const base: DecideInput = {
@@ -76,5 +78,79 @@ describe("decide", () => {
       "/clear",
       "/resume-handoff",
     ]);
+  });
+});
+
+describe("CompactDriver orchestration", () => {
+  type Sent = { paneId: string; command: string };
+
+  test("drives handoff → clear → resume to completion", async () => {
+    const sends: Sent[] = [];
+    const paste = async (paneId: string, command: string) => void sends.push({ paneId, command });
+    const driver = new CompactDriver({ paste, mtimeOf: async () => null });
+    const rows = (state: PaneLifecycle) => [{ paneId: "%1", state }];
+    const deps = (mtime: number | null) => ({ paste, mtimeOf: async () => mtime });
+
+    driver.begin("%1", "/hand.md", 1_000);
+
+    await driver.tick(rows("idle"), 1_100, deps(null)); // send /session-handoff
+    expect(sends.at(-1)).toEqual({ paneId: "%1", command: "/session-handoff" });
+    expect(driver.renderStep("%1")).toBe("handoff");
+
+    await driver.tick(rows("busy"), 2_000, deps(null)); // writing → no new send
+    expect(sends).toHaveLength(1);
+
+    await driver.tick(rows("idle"), 3_000, deps(2_500)); // idle + fresh file → /clear
+    expect(sends.at(-1)).toEqual({ paneId: "%1", command: "/clear" });
+    expect(driver.renderStep("%1")).toBe("clear");
+
+    await driver.tick(rows("idle"), 3_000 + SETTLE_MS + 1, deps(2_500)); // settle → /resume-handoff
+    expect(sends.at(-1)).toEqual({ paneId: "%1", command: "/resume-handoff" });
+    expect(driver.renderStep("%1")).toBe("resume");
+
+    const t = 3_000 + SETTLE_MS + 1;
+    await driver.tick(rows("idle"), t + SETTLE_MS + 1, deps(2_500)); // resume settled → done
+    expect(driver.renderStep("%1")).toBeNull();
+    expect(driver.active()).toBe(0);
+  });
+
+  test("a waiting pane mid-sequence pauses, no further sends", async () => {
+    const sends: Sent[] = [];
+    const driver = new CompactDriver({
+      paste: async (paneId, command) => void sends.push({ paneId, command }),
+      mtimeOf: async () => null,
+    });
+    const rows = (state: PaneLifecycle) => [{ paneId: "%1", state }];
+    driver.begin("%1", "/hand.md", 1_000);
+    await driver.tick(rows("idle"), 1_100); // /session-handoff sent
+    expect(sends).toHaveLength(1);
+    await driver.tick(rows("waiting"), 2_000);
+    expect(driver.renderStep("%1")).toBe("paused");
+    await driver.tick(rows("idle"), 3_000);
+    expect(sends).toHaveLength(1); // paused is terminal — nothing more sent
+  });
+
+  test("a step overrunning the deadline errors", async () => {
+    const driver = new CompactDriver({ paste: async () => {}, mtimeOf: async () => null });
+    const rows = (state: PaneLifecycle) => [{ paneId: "%1", state }];
+    driver.begin("%1", "/hand.md", 1_000);
+    await driver.tick(rows("idle"), 1_100); // send handoff
+    await driver.tick(rows("idle"), 1_100 + STEP_DEADLINE_MS + 1);
+    expect(driver.renderStep("%1")).toBe("error");
+  });
+
+  test("abort clears an in-flight sequence", () => {
+    const driver = new CompactDriver({ paste: async () => {}, mtimeOf: async () => null });
+    driver.begin("%1", "/hand.md", 1_000);
+    driver.abort("%1");
+    expect(driver.renderStep("%1")).toBeNull();
+    expect(driver.active()).toBe(0);
+  });
+
+  test("a vanished pane drops its sequence", async () => {
+    const driver = new CompactDriver({ paste: async () => {}, mtimeOf: async () => null });
+    driver.begin("%1", "/hand.md", 1_000);
+    await driver.tick([], 1_100); // pane no longer present
+    expect(driver.active()).toBe(0);
   });
 });

@@ -67,3 +67,135 @@ export function decide(i: DecideInput): CompactAction {
       : i.state === "idle" && i.now - i.sentAt >= SETTLE_MS;
   return done ? { kind: "advance" } : { kind: "wait" };
 }
+
+export interface CompactDeps {
+  paste: (paneId: string, command: string) => Promise<void>;
+  mtimeOf: (path: string) => Promise<number | null>;
+}
+
+interface Entry {
+  paneId: string;
+  handoffPath: string;
+  beganAt: number;
+  index: number;
+  sent: boolean;
+  sentAt: number;
+  status: "active" | "paused" | "error";
+}
+
+/** A minimal view of a row the driver needs — cc-status's Row is structurally compatible. */
+export interface PaneStateView {
+  paneId: string;
+  state: PaneLifecycle;
+}
+
+/**
+ * In-memory orchestrator for compact sequences. One Entry per in-flight pane,
+ * advanced by tick() each refresh. State is transient: if cc-status restarts
+ * mid-sequence the pane is left at a safe resting point (the handoff file is written
+ * before /clear ever runs). Sends and mtime reads go through injected deps so the
+ * suite never touches tmux or runs a real /clear.
+ */
+export class CompactDriver {
+  private readonly entries = new Map<string, Entry>();
+  constructor(private readonly deps: CompactDeps) {}
+
+  /** Seed a sequence for a pane (called on confirm). No-op if one is already in flight. */
+  begin(paneId: string, handoffPath: string, now: number): void {
+    if (this.entries.has(paneId)) return;
+    this.entries.set(paneId, {
+      paneId,
+      handoffPath,
+      beganAt: now,
+      index: 0,
+      sent: false,
+      sentAt: 0,
+      status: "active",
+    });
+  }
+
+  /** Drop a sequence — called on user cancel (x key). tick() handles vanished panes automatically. */
+  abort(paneId: string): void {
+    this.entries.delete(paneId);
+  }
+
+  /** Count of tracked sequences (active/paused/error) — for the quit guard. */
+  active(): number {
+    return this.entries.size;
+  }
+
+  /** Render label for a pane's sequence, or null when none. */
+  renderStep(paneId: string): CompactStep | null {
+    const e = this.entries.get(paneId);
+    if (!e) return null;
+    if (e.status === "paused") return "paused";
+    if (e.status === "error") return "error";
+    return COMPACT_FLOW[e.index].name;
+  }
+
+  /**
+   * Advance every active sequence by one decision. `rows` carries each pane's
+   * reconciled state; a missing pane drops its sequence. Reads the handoff mtime
+   * only for the active fileFresh step. `deps` may be passed per-call (tests vary
+   * the mtime map); defaults to the constructor deps.
+   */
+  async tick(rows: PaneStateView[], now: number, deps: CompactDeps = this.deps): Promise<void> {
+    const byId = new Map(rows.map((r) => [r.paneId, r.state]));
+    for (const e of [...this.entries.values()]) {
+      if (e.status !== "active") continue; // paused/error are terminal until aborted
+      const state = byId.get(e.paneId);
+      if (state === undefined) {
+        this.entries.delete(e.paneId); // pane closed
+        continue;
+      }
+      // Loop within a single tick so that an `advance` immediately tries the next step.
+      // This lets fileFresh → clear and clear → resume happen in one tick without
+      // requiring an extra refresh cycle.
+      let keepGoing = true;
+      while (keepGoing && this.entries.has(e.paneId) && e.status === "active") {
+        const step = COMPACT_FLOW[e.index];
+        const handoffMtime =
+          step.done === "fileFresh" && e.sent ? await deps.mtimeOf(e.handoffPath) : null;
+        const action = decide({
+          index: e.index,
+          sent: e.sent,
+          beganAt: e.beganAt,
+          sentAt: e.sentAt,
+          state,
+          handoffMtime,
+          now,
+        });
+        switch (action.kind) {
+          case "send":
+            await deps.paste(e.paneId, action.command);
+            e.sent = true;
+            e.sentAt = now;
+            keepGoing = false; // sent — stop until next tick
+            break;
+          case "advance":
+            e.index += 1;
+            if (e.index >= COMPACT_FLOW.length) {
+              this.entries.delete(e.paneId); // sequence complete
+              keepGoing = false;
+            } else {
+              e.sent = false;
+              e.sentAt = 0;
+              // continue loop to immediately try sending the next step
+            }
+            break;
+          case "pause":
+            e.status = "paused";
+            keepGoing = false;
+            break;
+          case "error":
+            e.status = "error";
+            keepGoing = false;
+            break;
+          case "wait":
+            keepGoing = false;
+            break;
+        }
+      }
+    }
+  }
+}
