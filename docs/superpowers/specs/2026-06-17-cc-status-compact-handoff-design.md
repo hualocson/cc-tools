@@ -80,8 +80,8 @@ Self-contained so the state machine is testable without a TUI or real panes.
 - State: `Map<paneId, { step: CompactStep; startedAt: number; handoffPath: string;
   deadline: number }>`.
 - **`begin(pane)`** — seed a sequence (called on confirm). Resolves `handoffPath`,
-  sets `step = "handoff"`, stamps `startedAt`/`deadline`, fires the first
-  `/session-handoff` send.
+  sets the step index to 0 (`COMPACT_FLOW[0]`), stamps `startedAt`/`deadline`, and
+  fires that step's `command` send.
 - **`tick(panes, now)`** — called each monitor repaint. For each in-flight pane:
   read its reconciled state (idle / busy / **waiting**) and the handoff-file
   mtime, then decide: fire the next send, keep waiting, pause, or abort. Returns
@@ -92,13 +92,39 @@ Self-contained so the state machine is testable without a TUI or real panes.
 Sends are performed through an **injected `paste` function** (defaults to
 `ccPaste`) so tests assert "would send `/clear`" without touching tmux.
 
-Completion signals — strongest-available (Approach 1):
+**The flow is one declarative list — the single source of truth.** The driver
+holds no hard-coded command strings; it walks an exported `COMPACT_FLOW` array and
+advances an index per pane. Renaming a skill (`/session-handoff` →
+`/save-context`, etc.) is a **one-line edit** to this list and nothing else:
 
-| Step | Send | Done when |
-| --- | --- | --- |
-| S1 handoff | `/session-handoff before /clear` | `stat(handoffPath).mtime > startedAt` **AND** pane idle (deterministic — exact path known) |
-| S2 clear | `/clear` | pane idle / screen settled (near-instant, no agent turn) |
-| S3 resume | `/resume-handoff` | busy→idle after the reconcile turn → entry removed |
+```ts
+type DoneSignal = "fileFresh" | "idle"; // how a step's completion is detected
+
+interface CompactStepDef {
+  name: CompactStep; // "handoff" | "clear" | "resume" — drives render label
+  command: string;   // exact slash text sent via the injected paste fn
+  done: DoneSignal;  // completion detector for this step
+}
+
+// EDIT HERE if a skill is renamed — the only place command strings live.
+export const COMPACT_FLOW: CompactStepDef[] = [
+  { name: "handoff", command: "/session-handoff before /clear", done: "fileFresh" },
+  { name: "clear",   command: "/clear",                         done: "idle" },
+  { name: "resume",  command: "/resume-handoff",                done: "idle" },
+];
+```
+
+`tick()` is generic over the list: for the current step it fires `command` once,
+then waits on `done`. The two detectors, strongest-available (Approach 1):
+
+| `done` | Completion condition |
+| --- | --- |
+| `fileFresh` | `stat(handoffPath).mtime > startedAt` **AND** pane idle (deterministic — exact path known) |
+| `idle` | pane settled to idle (covers both the near-instant `/clear` and the busy→idle after the resume reconcile turn) |
+
+Adding/removing a step is editing the array — the driver, render labels (derived
+from `name`), and tests all key off it, so the flow stays consistent by
+construction. Tests inject their own `COMPACT_FLOW` to exercise edge shapes.
 
 Guards:
 - A **`waiting`** state at any step → `step = "paused"`, surfaced on the row, no
