@@ -806,10 +806,14 @@ export function stateRank(s: Row["state"]): number {
 
 /**
  * Panes + captured screens → sorted Row[]. Identity is the pane id, so two
- * Claudes in the same session stay distinct. Sorted by session name then window
- * (stable, so a pane-tracked cursor stays put across refreshes). When a session
- * holds more than one pane, its label gets a ⟨w<n>⟩ suffix. A never-before-seen
- * pane is the `unknown` placeholder for one tick, not a guessed state. Pure.
+ * Claudes in the same session stay distinct. Sorted so the most-urgent session
+ * rises first: by each session's highest pane state rank (waiting > busy > idle
+ * > unknown), then session name, then window index. Same-session rows stay
+ * contiguous (shared priority and name), so buildDisplay's grouping is
+ * unaffected. The cursor is pane-tracked, so it follows its pane as the order
+ * shifts. A never-before-seen pane is the `unknown` placeholder for one tick,
+ * not a guessed state. Pure. When a session holds more than one pane, its label
+ * gets a ⟨w<n>⟩ suffix.
  */
 export function buildRows(
   panes: Pane[],
@@ -819,36 +823,38 @@ export function buildRows(
 ): Row[] {
   const counts = new Map<string, number>();
   for (const p of panes) counts.set(p.session, (counts.get(p.session) ?? 0) + 1);
-  return panes
-    .map((p) => {
-      const cur = curScreens.get(p.paneId) ?? "";
-      const prev = prevScreens.get(p.paneId); // undefined on first observation
-      const { state, timer } = reconcileState(p.hookState, prev, cur);
-      const label = (counts.get(p.session) ?? 0) > 1 ? `${p.session} ⟨w${p.windowIndex}⟩` : p.session;
-      return {
-        session: p.session,
-        paneId: p.paneId,
-        windowIndex: p.windowIndex,
-        state,
-        timer,
-        fresh: false,
-        ver: p.cmd,
-        title: p.title,
-        doing: "", // filled in refresh() from parseTranscriptTail; buildRows stays pure
-        prompt: "", // ditto — the gap prompt, filled in refresh()
-        isSelf: p.paneId === selfPaneId,
-        label,
-        ephemeral: !!p.ephemeral,
-        path: p.path,
-        ctxPct: null, // filled in refresh() from parseTranscriptTail; buildRows stays pure
-        ctxBand: "dim" as CtxBand, // annotate so the map() literal doesn't widen to string
-      };
-    })
-    .sort(
-      (a, b) =>
-        a.session.localeCompare(b.session) ||
-        a.windowIndex.localeCompare(b.windowIndex, undefined, { numeric: true }),
-    );
+  const sessionPriority = new Map<string, number>();
+  const built = panes.map((p) => {
+    const cur = curScreens.get(p.paneId) ?? "";
+    const prev = prevScreens.get(p.paneId); // undefined on first observation
+    const { state, timer } = reconcileState(p.hookState, prev, cur);
+    sessionPriority.set(p.session, Math.max(sessionPriority.get(p.session) ?? 0, stateRank(state)));
+    const label = (counts.get(p.session) ?? 0) > 1 ? `${p.session} ⟨w${p.windowIndex}⟩` : p.session;
+    return {
+      session: p.session,
+      paneId: p.paneId,
+      windowIndex: p.windowIndex,
+      state,
+      timer,
+      fresh: false,
+      ver: p.cmd,
+      title: p.title,
+      doing: "", // filled in refresh() from parseTranscriptTail; buildRows stays pure
+      prompt: "", // ditto — the gap prompt, filled in refresh()
+      isSelf: p.paneId === selfPaneId,
+      label,
+      ephemeral: !!p.ephemeral,
+      path: p.path,
+      ctxPct: null, // filled in refresh() from parseTranscriptTail; buildRows stays pure
+      ctxBand: "dim" as CtxBand, // annotate so the map() literal doesn't widen to string
+    };
+  });
+  return built.sort(
+    (a, b) =>
+      (sessionPriority.get(b.session) ?? 0) - (sessionPriority.get(a.session) ?? 0) ||
+      a.session.localeCompare(b.session) ||
+      a.windowIndex.localeCompare(b.windowIndex, undefined, { numeric: true }),
+  );
 }
 
 /**

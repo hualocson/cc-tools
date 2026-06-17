@@ -243,6 +243,65 @@ test("buildRows: duplicate sessions get a ⟨w⟩ label and sort by window", () 
   expect(rows.map((r) => r.label)).toEqual(["bp#710 ⟨w1⟩", "bp#710 ⟨w2⟩", "solo"]);
 });
 
+test("buildRows: a session with a waiting pane sorts above a busy-only session", () => {
+  const panes = [
+    pane({ session: "busy-sess", paneId: "%1", windowIndex: "1" }),
+    pane({ session: "wait-sess", paneId: "%2", windowIndex: "1" }),
+  ];
+  const prev = new Map([["%1", "x"], ["%2", "❯ 1. Yes"]]);
+  const cur = new Map([["%1", "esc to interrupt"], ["%2", "❯ 1. Yes"]]);
+  const rows = buildRows(panes, prev, cur, "");
+  expect(rows.map((r) => r.session)).toEqual(["wait-sess", "busy-sess"]);
+});
+
+test("buildRows: an idle-only session sorts below a busy-only session", () => {
+  const panes = [
+    pane({ session: "idle-sess", paneId: "%1", windowIndex: "1" }),
+    pane({ session: "busy-sess", paneId: "%2", windowIndex: "1" }),
+  ];
+  const prev = new Map([["%1", "> prompt"], ["%2", "x"]]);
+  const cur = new Map([["%1", "> prompt"], ["%2", "esc to interrupt"]]);
+  const rows = buildRows(panes, prev, cur, "");
+  expect(rows.map((r) => r.session)).toEqual(["busy-sess", "idle-sess"]);
+});
+
+test("buildRows: an unknown-only session sinks to the bottom", () => {
+  const panes = [
+    pane({ session: "new-sess", paneId: "%1", windowIndex: "1" }),
+    pane({ session: "idle-sess", paneId: "%2", windowIndex: "1" }),
+  ];
+  // %1 absent from prev → unknown (first frame); %2 seen + quiet → idle.
+  const prev = new Map([["%2", "> prompt"]]);
+  const cur = new Map([["%1", "> prompt"], ["%2", "> prompt"]]);
+  const rows = buildRows(panes, prev, cur, "");
+  expect(rows.map((r) => r.session)).toEqual(["idle-sess", "new-sess"]);
+});
+
+test("buildRows: equal-rank sessions stay alphabetical (tie-break by name)", () => {
+  const panes = [
+    pane({ session: "zeta", paneId: "%1", windowIndex: "1" }),
+    pane({ session: "alpha", paneId: "%2", windowIndex: "1" }),
+  ];
+  const prev = new Map([["%1", "> prompt"], ["%2", "> prompt"]]);
+  const cur = new Map([["%1", "> prompt"], ["%2", "> prompt"]]);
+  const rows = buildRows(panes, prev, cur, "");
+  expect(rows.map((r) => r.session)).toEqual(["alpha", "zeta"]);
+});
+
+test("buildRows: within a group, window order is preserved regardless of state", () => {
+  // Session has an idle w1 and a busy w2. The session rises (busy), but inside
+  // the group panes stay in window order — w1 (idle) before w2 (busy).
+  const panes = [
+    pane({ session: "grp", paneId: "%2", windowIndex: "2" }),
+    pane({ session: "grp", paneId: "%1", windowIndex: "1" }),
+  ];
+  const prev = new Map([["%1", "> prompt"], ["%2", "x"]]);
+  const cur = new Map([["%1", "> prompt"], ["%2", "esc to interrupt"]]);
+  const rows = buildRows(panes, prev, cur, "");
+  expect(rows.map((r) => r.windowIndex)).toEqual(["1", "2"]);
+  expect(rows.map((r) => r.state)).toEqual(["idle", "busy"]);
+});
+
 test("formatHeader: bold session summary with pane count and state tally", () => {
   const h = formatHeader({ session: "bp#710", count: 2, busy: 1, waiting: 0 }, 80);
   expect(h.startsWith("\x1b[1m" + " ".repeat(12))).toBe(true); // bold + indent to the SESSION column
