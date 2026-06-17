@@ -24,11 +24,11 @@ export const GLYPHS = {
   },
 
   // CI status mark, prefixed to the PR number in the metrics cluster (color applied by the row
-  // renderer). All three from Material Design Icons so they share one weight/scale.
+  // renderer). Mixed Nerd Font families — one glyph chosen per state for legibility.
   ci: {
-    pass: "\u{F05E0}", //    nf-md-check_circle — all checks passing
-    fail: "\u{F0159}", //    nf-md-close_circle — a check failing
-    pending: "\u{F0997}", // nf-md-progress_clock — checks in progress
+    pass: "\u{F407}", //    octicon (nf-oct) — all checks passing
+    fail: "\u{EBDA}", //    codicon (nf-cod) — a check failing
+    pending: "\u{F0996}", // Material Design (nf-md) — checks in progress
   },
 
   // Row chrome.
