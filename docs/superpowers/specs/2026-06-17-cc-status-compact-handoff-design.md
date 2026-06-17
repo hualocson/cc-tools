@@ -112,6 +112,10 @@ Guards:
 - **Keymap (list mode):** `case "c"` → open the confirm popup for `cursorPane`,
   only if that row is armed (`armCompact` true). `case "x"` → `compactDriver.abort`
   the cursor row if a sequence is in flight.
+- **Quit guard:** when `compactDriver` holds any in-flight sequence, `q` does not
+  quit immediately — it warns `compact in progress on N pane(s) — quit anyway?
+  (y/N)` (reusing the existing confirm mode) and only exits on `y`. Ctrl-C still
+  hard-exits. Keeps the user from abandoning a sequence blind.
 - **Confirm popup:** reuse the existing `display-popup` builder from spawn-session
   (rounded blue border, title `" compact session "`, shows target session +
   fish-abbreviated cwd + the 3-step sequence; `read -rsn1` so Ctrl-C cancels
@@ -142,6 +146,28 @@ one-line edit the suite tracks.
   `paste` fn, so the test asserts the *intended* command without touching tmux.
 - **Never** exercise the real send / `/clear` against a live Claude pane (test
   rule): the driver's `paste` injection is exactly what keeps the suite safe.
+
+## Quitting cc-status mid-sequence (recovery contract)
+
+The driver is in-memory (decision 5), so quitting cc-status drops the in-flight
+`Map` and the sequence stops where it was. **Step ordering makes this safe**: the
+handoff — the artifact that preserves intent — is written *first* and is durable
+on disk, so the only context-destructive step (`/clear`) never runs without a
+recovery file already present.
+
+| Quit during… | Pane state | Severity |
+| --- | --- | --- |
+| S1 wait (handoff being written — the long, likely window) | handoff written/writing, context intact, idle | safe (best resting point) |
+| S1→S2 gap | handoff on disk, context intact | safe |
+| S2→S3 gap (cleared, resume not yet sent — one ~120ms tick) | context wiped, no auto-resume; **handoff file on disk** | recoverable: one `/resume-handoff` |
+| S3 wait (resume already sent) | resume runs independently of cc-status | safe (completes on its own) |
+
+**Recovery contract:** on a fresh cc-status start there is no driver state to
+restore and none is needed. An orphaned "cleared-but-not-resumed" pane is
+recovered by the user (or a relaunched sequence) running `/resume-handoff`, which
+reads the persisted handoff file. This durable-file + safe-ordering property is
+why driver persistence (Approach 2 / `@cc_compact_step`) is *not* adopted — see
+decision 5.
 
 ## Out of scope
 
