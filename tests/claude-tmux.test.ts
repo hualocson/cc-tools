@@ -647,6 +647,23 @@ test("formatRow: no background tokens when both counts are zero/absent", () => {
   expect(l1).not.toContain(GLYPHS.bg.monitor);
 });
 
+test("formatRow: bg tokens sit contiguously right after the ctx % (placement)", () => {
+  const r: Row = { ...row("%1", "idle"), ctxPct: 45, ctxBand: "yellow", bgShellCount: 2, bgMonitorCount: 1 };
+  const [l1] = formatRow(r, false, 120);
+  const plain = l1.replace(/\x1b\[[0-9;]*m/g, ""); // strip the ctx-band paint
+  // only whitespace separates the % from the shell token, and the monitor token follows it
+  expect(plain).toMatch(new RegExp(`45%\\s+${GLYPHS.bg.shell}2\\s+${GLYPHS.bg.monitor}1`));
+});
+
+test("formatRow: a bg row never overruns a narrow terminal", () => {
+  const r: Row = { ...row("%1", "idle"), label: "a-very-long-session-label-that-would-overflow", ctxPct: 88, ctxBand: "redBold", bgShellCount: 9, bgMonitorCount: 9 };
+  for (const cols of [80, 40, 20, 12]) {
+    const [l1] = formatRow(r, false, cols);
+    const plain = l1.replace(/\x1b\[[0-9;]*m/g, "");
+    expect([...plain].length).toBeLessThanOrEqual(cols); // code-point width is the renderer's budget unit
+  }
+});
+
 test("formatGitState: clean tree renders empty", () => {
   expect(formatGitState({ dirty: 0, hasUpstream: false, originUrl: null })).toBe("");
 });
