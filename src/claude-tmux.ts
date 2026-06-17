@@ -663,12 +663,14 @@ export function toolResultText(block: any): string {
  * A background task starting, from the tool_result text Claude Code emits: a
  * run_in_background shell (`Command running in background with ID: <id>`) or a
  * Monitor (`Monitor started (task <id>…)`). Returns the task id + kind, or null.
- * Anchored at start so a quotation of the phrase elsewhere can't false-match. Pure.
+ * Anchored at start so a quotation of the phrase elsewhere can't false-match.
+ * Real task ids are alphanumeric (e.g. `bewrtj35e`); `[\w-]+` is a safe superset
+ * that also bounds cleanly on the trailing `.`/`,` either line ends with. Pure.
  */
 export function bgTaskStart(text: string): { kind: "shell" | "monitor"; id: string } | null {
-  let m = text.match(/^Command running in background with ID: (\w+)/);
+  let m = text.match(/^Command running in background with ID: ([\w-]+)/);
   if (m) return { kind: "shell", id: m[1] };
-  m = text.match(/^Monitor started \(task (\w+)/);
+  m = text.match(/^Monitor started \(task ([\w-]+)/);
   if (m) return { kind: "monitor", id: m[1] };
   return null;
 }
@@ -679,10 +681,12 @@ export function bgTaskStart(text: string): { kind: "shell" | "monitor"; id: stri
  * null. The fold treats the first notification for a tracked id as terminal —
  * correct for the common one-shot shell + non-persistent Monitor; a persistent
  * Monitor that keeps eventing is undercounted after its first event (documented
- * v1 limit). This is the single fragile recogniser — tune the grammar here. Pure.
+ * v1 limit). This is the single fragile recogniser — tune the grammar here.
+ * Deliberately NOT start-anchored: the <task-notification> sentinel may follow
+ * other content in the same tool_result. Id capture mirrors bgTaskStart. Pure.
  */
 export function bgTaskEnd(text: string): string | null {
-  const m = text.match(/<task-notification>[\s\S]*?<task-id>(\w+)<\/task-id>/);
+  const m = text.match(/<task-notification>[\s\S]*?<task-id>([\w-]+)<\/task-id>/);
   return m ? m[1] : null;
 }
 

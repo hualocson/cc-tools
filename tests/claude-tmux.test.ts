@@ -1302,6 +1302,7 @@ describe("handoffPathFor", () => {
 test("toolResultText: string content and array-of-text content", () => {
   expect(toolResultText({ type: "tool_result", content: "hello" })).toBe("hello");
   expect(toolResultText({ type: "tool_result", content: [{ type: "text", text: "a" }, { type: "text", text: "b" }] })).toBe("ab");
+  expect(toolResultText({ type: "tool_result", content: [{ type: "image" }, { type: "text", text: "b" }] })).toBe("b"); // non-text blocks skipped
   expect(toolResultText({ type: "tool_result" })).toBe("");
 });
 
@@ -1309,6 +1310,8 @@ test("bgTaskStart: shell + monitor start lines, else null", () => {
   expect(bgTaskStart("Command running in background with ID: bewrtj35e. Output is being written to: /tmp/x.output")).toEqual({ kind: "shell", id: "bewrtj35e" });
   expect(bgTaskStart("Monitor started (task b568xkgbe, timeout 1200000ms). You will be notified")).toEqual({ kind: "monitor", id: "b568xkgbe" });
   expect(bgTaskStart("just some tool output")).toBeNull();
+  expect(bgTaskStart("\n  Command running in background with ID: bewrtj35e")).toBeNull(); // anchored: leading whitespace rejected
+  expect(bgTaskStart("Command running in background with ID: ab-cd. rest")).toEqual({ kind: "shell", id: "ab-cd" }); // hyphenated id captured whole
 });
 
 test("bgTaskEnd: task-notification → task-id, else null", () => {
