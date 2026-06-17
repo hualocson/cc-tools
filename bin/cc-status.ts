@@ -28,13 +28,15 @@ import {
   selfSession,
   tmux,
   transcriptDir,
+  armCompact,
+  handoffPath,
 } from "../src/claude-tmux.ts";
 import { GLYPHS } from "../src/glyphs.ts";
-import type { CompactStep } from "../src/compact-driver.ts";
+import { CompactDriver, type CompactStep } from "../src/compact-driver.ts";
 import { emitKeypressEvents } from "node:readline";
 import { join } from "node:path";
 import { homedir, tmpdir } from "node:os";
-import { readFile, rm } from "node:fs/promises";
+import { readFile, rm, stat } from "node:fs/promises";
 
 const PROG = "cc-status";
 const die = (msg: string): never => {
@@ -1012,6 +1014,17 @@ const state = {
   prSweeping: false, // a PR sweep is in flight (prevents overlap)
 };
 
+const compactDriver = new CompactDriver({
+  paste: (paneId, command) => ccPaste(paneId, command, true),
+  mtimeOf: async (path) => {
+    try {
+      return (await stat(path)).mtimeMs;
+    } catch {
+      return null;
+    }
+  },
+});
+
 const OUT = process.stdout;
 const IN = process.stdin;
 let timer: ReturnType<typeof setInterval> | null = null;
@@ -1218,6 +1231,7 @@ async function refresh(): Promise<void> {
       r.prompt = info ? info.prompt : "";
       r.ctxPct = info ? ctxPct(info.ctxTokens, info.model) : null;
       r.ctxBand = r.ctxPct == null ? "dim" : ctxBand(r.ctxPct);
+      r.armed = armCompact(r.ctxPct);
     }),
   );
 
@@ -1266,6 +1280,9 @@ async function refresh(): Promise<void> {
   void sweepGit(now, [...new Set(panes.map((p) => p.path))]);
   for (const r of state.rows) r.pr = state.prCache.get(paneCwd.get(r.paneId) ?? "") ?? null;
   void sweepPr(now, [...new Set(panes.map((p) => p.path))]);
+
+  await compactDriver.tick(state.rows, now);
+  for (const r of state.rows) r.compact = compactDriver.renderStep(r.paneId);
 
   if (state.mode === "list" || state.mode === "filter") reparkCursor();
   render();
@@ -1388,6 +1405,63 @@ async function spawn(): Promise<void> {
   await switchToSession(session);
 }
 
+/**
+ * Offer the compact reset for the cursor row. Refuses unless the row is armed
+ * (context past the threshold). Opens a confirm popup (BLOCKS until closed), and on
+ * "y" hands the pane to compactDriver, which drives the rest hands-off.
+ */
+async function compactKey(): Promise<void> {
+  const row = state.rows.find((r) => r.paneId === state.cursorPane);
+  if (!row) {
+    state.flash = "no session selected";
+    render();
+    return;
+  }
+  if (!row.armed) {
+    state.flash = "context below 30% — nothing to compact yet";
+    render();
+    return;
+  }
+  if (row.paneId === state.selfPane) {
+    state.flash = "refusing to compact your own pane";
+    render();
+    return;
+  }
+  if (!process.env.TMUX) {
+    state.flash = "not inside tmux — can't compact";
+    render();
+    return;
+  }
+  const { paneId, session, path } = row; // pin now; a refresh can't retarget
+  const tmp = join(tmpdir(), `cc-compact-${process.pid}-${Date.now()}`);
+  await tmux(compactPopupArgs(tmp, session, fishPath(path, homedir())));
+  let ok = "";
+  try {
+    ok = (await readFile(tmp, "utf8")).trim();
+  } catch {
+    ok = "";
+  }
+  await rm(tmp, { force: true }).catch(() => {});
+  if (ok !== "y") {
+    render(); // cancelled — repaint over the popup residue
+    return;
+  }
+  const hp = await handoffPath(path);
+  compactDriver.begin(paneId, hp, Date.now());
+  state.flash = `compacting ${row.label} — handoff → clear → resume`;
+  render();
+}
+
+/** Abort an in-flight compact sequence on the cursor row. */
+function abortCompact(): void {
+  const row = state.rows.find((r) => r.paneId === state.cursorPane);
+  if (row && compactDriver.renderStep(row.paneId)) {
+    compactDriver.abort(row.paneId);
+    state.flash = `compact aborted on ${row.label}`;
+  }
+  render();
+}
+
 async function jump(): Promise<void> {
   const row = state.rows.find((r) => r.paneId === state.cursorPane);
   if (!row) return;
@@ -1469,6 +1543,10 @@ function onKey(
         break;
       case "n":
         return void spawn();
+      case "c":
+        return void compactKey();
+      case "x":
+        return abortCompact();
       default:
         return;
     }
@@ -1571,7 +1649,7 @@ async function main(): Promise<void> {
   // something is busy, so an idle monitor stays quiet (no needless repaints).
   spinTimer = setInterval(() => {
     if (state.mode === "compose" || state.mode === "confirm") return; // don't repaint over a prompt
-    if (!state.rows.some((r) => r.state === "busy")) return;
+    if (!state.rows.some((r) => r.state === "busy") && compactDriver.active() === 0) return;
     state.spin++;
     render();
   }, SPIN_MS);
