@@ -18,7 +18,7 @@ export const GLYPHS = {
   // Git metrics cluster (branch token here; the dirty glyph is emitted by formatGitState).
   git: {
     branch: "\u{F062C}", // Nerd Font PUA  branch token prefix
-    dirty: "✎", //   U+270E  uncommitted-change count prefix
+    dirty: "\u{EB43}", // codicon (nf-cod) — uncommitted-change count prefix
   },
 
   // CI status mark, prefixed to the PR number in the metrics cluster (color applied by the row
