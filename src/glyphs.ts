@@ -23,11 +23,12 @@ export const GLYPHS = {
     behind: "↓", //  U+2193  commits-behind count prefix
   },
 
-  // CI status mark, prefixed to the PR number in the metrics cluster (color applied by the row renderer).
+  // CI status mark, prefixed to the PR number in the metrics cluster (color applied by the row
+  // renderer). All three from Material Design Icons so they share one weight/scale.
   ci: {
-    pass: "\u{F407}", //    Nerd Font PUA  check circle — all checks passing
-    fail: "\u{EBDA}", //    Nerd Font PUA  error — a check failing
-    pending: "\u{F192}", // Nerd Font PUA  dot circle — checks in progress
+    pass: "\u{F05E0}", //    nf-md-check_circle — all checks passing
+    fail: "\u{F0159}", //    nf-md-close_circle — a check failing
+    pending: "\u{F0997}", // nf-md-progress_clock — checks in progress
   },
 
   // Row chrome.
