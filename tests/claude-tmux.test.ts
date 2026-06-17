@@ -2,7 +2,7 @@
 // Creates throwaway tmux sessions (named cctest-*) and tears them down after.
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isClaudeProcess, parseProcTable, findClaudeRoots, isWaitingPrompt, newestJsonl, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, setPaneTranscript, transcriptPathFromEvent, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, emptyTailAcc, foldTail, accInfo, parseTailLine, parseTranscriptTail, cleanPrompt, modelWindow, ctxPct, ctxBand, collapseRollup, repoSlug, formatPrState, type GitState, type Pane, type CtxBand, type CiState, type PrState } from "../src/claude-tmux.ts";
+import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, formatGitState, gitState, isClaudeCmd, isClaudeProcess, parseProcTable, findClaudeRoots, isWaitingPrompt, newestJsonl, newestJsonlMtime, paneIsIdle, resolveTarget, setPaneState, setPaneTranscript, transcriptPathFromEvent, tmux, claudePanes, selfPane, ambiguousSessionError, transcriptDir, emptyTailAcc, foldTail, accInfo, parseTailLine, parseTranscriptTail, cleanPrompt, modelWindow, ctxPct, ctxBand, armCompact, collapseRollup, repoSlug, formatPrState, type GitState, type Pane, type CtxBand, type CiState, type PrState } from "../src/claude-tmux.ts";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
@@ -1172,6 +1172,21 @@ describe("ctxBand", () => {
     expect(ctxBand(84)).toBe("red");
     expect(ctxBand(85)).toBe("redBold");
     expect(ctxBand(100)).toBe("redBold");
+  });
+});
+
+describe("armCompact", () => {
+  test("null usage is never armed", () => {
+    expect(armCompact(null)).toBe(false);
+  });
+  test("exactly 30% is not armed (strict >)", () => {
+    expect(armCompact(30)).toBe(false);
+  });
+  test("31% arms", () => {
+    expect(armCompact(31)).toBe(true);
+  });
+  test("100% arms", () => {
+    expect(armCompact(100)).toBe(true);
   });
 });
 

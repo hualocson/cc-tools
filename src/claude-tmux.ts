@@ -169,6 +169,15 @@ export function ctxBand(pct: number): CtxBand {
 }
 
 /**
+ * Whether a pane's context usage is high enough to offer a compact reset. Operates
+ * on the already-computed ctxPct (null = no usage seen yet → never armed). Strict
+ * `> 30` so a pane sitting at exactly 30% stays unarmed. Pure.
+ */
+export function armCompact(pct: number | null): boolean {
+  return (pct ?? 0) > 30;
+}
+
+/**
  * Git working-tree status for a worktree `path`, or null when `path` is not a git
  * work tree / git is unavailable. `dirty` = porcelain entry count.
  */
