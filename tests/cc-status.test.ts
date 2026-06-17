@@ -1147,14 +1147,17 @@ test("formatRow: PR fragment truncated off a narrow row emits no CI color", () =
 });
 
 describe("compactPopupArgs", () => {
-  const args = compactPopupArgs("/tmp/cc-compact-x", "bp#704", "~/w/cc-tools");
+  const args = compactPopupArgs("/tmp/cc-compact-x", "bp#704", "~/w/cc-tools", "72%");
   test("is a rounded display-popup titled for compaction", () => {
     expect(args[0]).toBe("display-popup");
     expect(args).toContain("rounded");
     expect(args.join(" ")).toContain("compact");
   });
-  test("passes tmp/session/cwd positionally, never spliced into the script", () => {
-    expect(args.slice(-3)).toEqual(["/tmp/cc-compact-x", "bp#704", "~/w/cc-tools"]);
+  test("passes tmp/session/cwd/ctx positionally, never spliced into the script", () => {
+    expect(args.slice(-4)).toEqual(["/tmp/cc-compact-x", "bp#704", "~/w/cc-tools", "72%"]);
+  });
+  test("shows the current context usage", () => {
+    expect(args.join(" ")).toContain("context");
   });
   test("mentions the three-step sequence so the user knows what fires", () => {
     const script = args.join(" ");

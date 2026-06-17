@@ -201,17 +201,23 @@ export function spawnPopupArgs(tmpPath: string, session: string, cwd: string): s
 
 /**
  * Build the `tmux display-popup` argv for the compact confirmation. Shows the
- * target session + fish-abbreviated cwd and the three-step sequence that will fire,
- * then reads ONE key: `y` writes "y" to `tmpPath` (confirm); anything else (Esc,
- * Ctrl-C, any other key) leaves the file absent (cancel). tmp/session/cwd are
- * positional args ($1/$2/$3) — never spliced into the script — so they stay
- * shell-safe. Rounded blue border; `-E` closes the popup when the shell exits. Pure.
+ * target session + fish-abbreviated cwd + current context usage and the three-step
+ * sequence that will fire, then reads ONE key: `y` writes "y" to `tmpPath` (confirm);
+ * anything else (Esc, Ctrl-C, any other key) leaves the file absent (cancel).
+ * tmp/session/cwd/ctx are positional args ($1/$2/$3/$4) — never spliced into the
+ * script — so they stay shell-safe. Rounded blue border; `-E` closes the popup when
+ * the shell exits. Pure.
  */
-export function compactPopupArgs(tmpPath: string, session: string, cwd: string): string[] {
+export function compactPopupArgs(
+  tmpPath: string,
+  session: string,
+  cwd: string,
+  ctx: string,
+): string[] {
   const header =
-    'printf "\\n  \\033[1m%s\\033[0m  \\033[2m%s\\033[0m\\n' +
+    'printf "\\n  \\033[1m%s\\033[0m  \\033[2m%s\\033[0m  \\033[2mcontext %s\\033[0m\\n' +
     '  \\033[2m/session-handoff → /clear → /resume-handoff\\033[0m\\n' +
-    '  \\033[2my compact · ^C cancel\\033[0m\\n\\n  Compact? " "$2" "$3"; ';
+    '  \\033[2my compact · ^C cancel\\033[0m\\n\\n  Compact? " "$2" "$3" "$4"; ';
   const read =
     'y=$(printf "y"); ' +
     'IFS= read -rsn1 c; ' +
@@ -219,7 +225,7 @@ export function compactPopupArgs(tmpPath: string, session: string, cwd: string):
   return [
     "display-popup", "-E", "-w", "60", "-h", "9", "-b", "rounded", "-S", "fg=colour39",
     "-T", " compact session ",
-    "sh", "-c", header + read, "sh", tmpPath, session, cwd,
+    "sh", "-c", header + read, "sh", tmpPath, session, cwd, ctx,
   ];
 }
 
@@ -1452,8 +1458,9 @@ async function compactKey(): Promise<void> {
     return;
   }
   const { paneId, session, path } = row; // pin now; a refresh can't retarget
+  const ctx = row.ctxPct == null ? "unknown" : `${row.ctxPct}%`;
   const tmp = join(tmpdir(), `cc-compact-${process.pid}-${Date.now()}`);
-  await tmux(compactPopupArgs(tmp, session, fishPath(path, homedir())));
+  await tmux(compactPopupArgs(tmp, session, fishPath(path, homedir()), ctx));
   let ok = "";
   try {
     ok = (await readFile(tmp, "utf8")).trim();
