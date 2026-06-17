@@ -30,6 +30,7 @@ import {
   transcriptDir,
 } from "../src/claude-tmux.ts";
 import { GLYPHS } from "../src/glyphs.ts";
+import type { CompactStep } from "../src/compact-driver.ts";
 import { emitKeypressEvents } from "node:readline";
 import { join } from "node:path";
 import { homedir, tmpdir } from "node:os";
@@ -60,6 +61,8 @@ export interface Row {
   pr?: PrState | null; // worktree open-PR CI status, set in refresh() from the cache; undefined/null = none
   ctxPct: number | null; // context-window usage %, set in refresh() from the transcript; null = blank
   ctxBand: CtxBand; // color band for ctxPct (dim when null)
+  compact?: CompactStep | null; // in-flight compact step, set in refresh() from the driver; null = none
+  armed?: boolean; // context past the compact threshold, set in refresh() from armCompact
 }
 
 const SESS_W = 38;
@@ -104,6 +107,25 @@ export function formatCtxSlot(pct: number | null): string {
   if (pct == null) return " ".repeat(CTX_SLOT_W);
   return fit(`${GLYPHS.context} ${pct}%`, CTX_SLOT_W); // icon + pct, left-aligned, padded to width
 }
+/**
+ * Compact-sequence cell, rendered right after the context slot. An in-flight step
+ * shows the spinner + step name; a paused/errored sequence shows the error glyph;
+ * an armed-but-idle row shows the arm glyph (color is applied by the row painter via
+ * the ctx band, so this stays a plain token). Empty when neither armed nor in flight.
+ * Pure.
+ */
+export function formatCompactCell(
+  step: CompactStep | null | undefined,
+  armed: boolean,
+  spinFrame: string,
+): string {
+  if (step === "paused" || step === "error") return ` ${GLYPHS.compact.error}`;
+  if (step === "handoff" || step === "clear" || step === "resume") {
+    return ` ${spinFrame} ${step}`;
+  }
+  return armed ? ` ${GLYPHS.compact.arm}` : "";
+}
+
 /**
  * Build the `tmux new-window` argv that launches a named Claude in `session`,
  * started in `path`. The command is passed as an argv vector (not a shell
@@ -447,7 +469,8 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
     const win = `[w${r.windowIndex}]`; // bracketed window tag
     // reserved slot after the w<n> tag: 2-cell gap + 4-cell % + 2-cell gap, so the
     // % never butts against the inline doing/prompt text that follows on this line.
-    const ctxCell = CTX_GAP + formatCtxSlot(r.ctxPct) + CTX_GAP;
+    const ctxCell =
+      CTX_GAP + formatCtxSlot(r.ctxPct) + formatCompactCell(r.compact, r.armed ?? false, spinner) + CTX_GAP;
     const ctxCellW = [...ctxCell].length;
     const elapsedCell = r.timer ? "  " + r.timer : "";
     const elapsedW = [...elapsedCell].length;
@@ -496,12 +519,16 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   // reserved (blank when unknown). The name is its natural width (not padded to fill
   // the row), so the % sits right beside it; trailing space then flush-rights the
   // metrics cluster. CTX_GAP separates name↔slot; CTX_SLOT_W is the 4-cell %.
-  const ctxW = CTX_GAP.length + CTX_SLOT_W;
+  // Compute the compact cell first so its width can be included in the name budget —
+  // otherwise a non-empty armed/in-flight cell overflows into the metrics tail.
+  const compactCell = formatCompactCell(r.compact, r.armed ?? false, spinner);
+  const compactW = [...compactCell].length;
+  const ctxW = CTX_GAP.length + CTX_SLOT_W + compactW;
   const nameBudget = Math.max(1, cols - STATE_W - markerW - ctxW - metricsW);
   // A ghost prefixes the label for a cc-status-spawned auto-close session.
   const labelText = r.ephemeral ? `${GLYPHS.ephemeral} ${r.label}` : r.label;
   const name = fitSessionLabel(labelText, nameBudget).trimEnd(); // natural width (truncated only if huge)
-  const left = lead + marker + name + CTX_GAP + formatCtxSlot(r.ctxPct);
+  const left = lead + marker + name + CTX_GAP + formatCtxSlot(r.ctxPct) + compactCell;
   const l1plain = truncate(fit(left, Math.max(0, cols - metricsW)) + tailCell, cols);
   const ctxStart = STATE_W + markerW + [...name].length + CTX_GAP.length; // start of the 4-cell slot
   const ctxAnsi = r.ctxPct == null ? "" : ctxColor(r.ctxBand);

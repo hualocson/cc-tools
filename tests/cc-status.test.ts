@@ -9,6 +9,7 @@ import {
   headerLine,
   formatRow,
   formatCtxSlot,
+  formatCompactCell,
   renderFrame,
   scrollIndicator,
   trackIdle,
@@ -26,6 +27,7 @@ import {
   type DisplayLine,
   type Row,
 } from "../bin/cc-status.ts";
+import type { CompactStep } from "../src/compact-driver.ts";
 import type { Pane } from "../src/claude-tmux.ts";
 import { GLYPHS } from "../src/glyphs.ts";
 
@@ -873,6 +875,41 @@ describe("formatRow context slot", () => {
     expect([...visible].length).toBeLessThanOrEqual(40);
     expect(withSlot).toContain("50%");
   });
+});
+
+describe("formatCompactCell", () => {
+  const spin = GLYPHS.spinner[0];
+  test("no sequence and not armed → empty", () => {
+    expect(formatCompactCell(null, false, spin)).toBe("");
+  });
+  test("armed (no sequence) → arm glyph", () => {
+    expect(formatCompactCell(null, true, spin)).toContain(GLYPHS.compact.arm);
+  });
+  test("in-flight handoff → spinner + label", () => {
+    const out = formatCompactCell("handoff", true, spin);
+    expect(out).toContain(spin);
+    expect(out).toContain("handoff");
+  });
+  test("clear and resume show their labels", () => {
+    expect(formatCompactCell("clear", true, spin)).toContain("clear");
+    expect(formatCompactCell("resume", true, spin)).toContain("resume");
+  });
+  test("paused and error show the error glyph", () => {
+    expect(formatCompactCell("paused", true, spin)).toContain(GLYPHS.compact.error);
+    expect(formatCompactCell("error", true, spin)).toContain(GLYPHS.compact.error);
+  });
+});
+
+test("an in-flight compact cell never overflows the row width", () => {
+  const cols = 60;
+  const r = flatRow({ compact: "handoff", armed: true });
+  for (const grouped of [false, true]) {
+    const lines = formatRow(r, false, cols, grouped, GLYPHS.spinner[0]);
+    for (const line of lines) {
+      const visible = line.replace(/\x1b\[[0-9;]*m/g, "");
+      expect([...visible].length).toBeLessThanOrEqual(cols);
+    }
+  }
 });
 
 describe("spawnArgv", () => {
