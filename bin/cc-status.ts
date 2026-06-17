@@ -315,7 +315,14 @@ export function formatHeader(
   const tally = `${h.count} panes${states ? " · " + states : ""}`;
   const name = fitSessionLabel(h.session, SESS_W).trimEnd();
   const head = `${name}${meta ? "  " + meta : ""}  ·  ${tally}`;
-  return `\x1b[1m${" ".repeat(NAME_COL)}${truncate(head, cols - NAME_COL)}\x1b[0m`;
+  // Overpaint the PR fragment with its CI color, mirroring the flat-row path
+  // (styleRow1's prPaint). truncate isn't ANSI-aware, so colorize AFTER it, and only
+  // when the whole fragment survived (a narrow terminal can cut into it). \x1b[39m
+  // resets the foreground only, so the surrounding bold lives on for the tally.
+  let body = truncate(head, cols - NAME_COL);
+  const ciClr = pr ? ciColor(h.pr!.ci) : "";
+  if (ciClr && body.includes(pr)) body = body.replace(pr, ciClr + pr + "\x1b[39m");
+  return `\x1b[1m${" ".repeat(NAME_COL)}${body}\x1b[0m`;
 }
 
 /**

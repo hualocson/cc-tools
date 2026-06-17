@@ -992,7 +992,7 @@ test("formatRow: failing PR fragment is colored red", () => {
   expect(stripAnsi(line)).toContain(`${GLYPHS.ci.fail}5`);
 });
 
-test("formatHeader: shows the PR fragment (uncolored glyph) in the meta cluster", () => {
+test("formatHeader: pending PR fragment is colored yellow, like the flat row", () => {
   const line = formatHeader(
     { session: "bp#710", count: 3, busy: 1, waiting: 0,
       git: { branch: "feat/x", dirty: 3, ahead: 2, behind: 0, hasUpstream: true, originUrl: "git@github.com:o/r.git" },
@@ -1000,6 +1000,32 @@ test("formatHeader: shows the PR fragment (uncolored glyph) in the meta cluster"
     120,
   );
   expect(stripAnsi(line)).toContain(`${GLYPHS.ci.pending}710`);
+  expect(line).toContain("\x1b[33m"); // yellow opens on the fragment
+  expect(line).toContain("\x1b[39m"); // fg-only reset keeps the header bold for the trailing tally
+});
+
+test("formatHeader: none CI in a header → bare number, no color escape", () => {
+  const line = formatHeader(
+    { session: "bp#710", count: 2, busy: 0, waiting: 0,
+      git: { branch: "x", dirty: 0, ahead: 0, behind: 0, hasUpstream: true, originUrl: "git@github.com:o/r.git" },
+      pr: { number: 12, ci: "none" } },
+    120,
+  );
+  expect(stripAnsi(line)).toContain("12");
+  expect(line).not.toContain("\x1b[32m");
+  expect(line).not.toContain("\x1b[31m");
+  expect(line).not.toContain("\x1b[33m");
+});
+
+test("formatHeader: PR fragment truncated off a narrow header emits no CI color", () => {
+  const line = formatHeader(
+    { session: "bp#710", count: 2, busy: 0, waiting: 0,
+      git: { branch: "x", dirty: 0, ahead: 0, behind: 0, hasUpstream: true, originUrl: "git@github.com:o/r.git" },
+      pr: { number: 704, ci: "pass" } },
+    14, // too narrow for the fragment to survive
+  );
+  expect(stripAnsi(line)).not.toContain("704");
+  expect(line).not.toContain("\x1b[32m"); // no green misfire onto leftover text
 });
 
 test("formatRow: pending PR fragment is colored yellow", () => {
