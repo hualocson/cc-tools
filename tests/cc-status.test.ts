@@ -26,6 +26,8 @@ import {
   compactPopupArgs,
   fishPath,
   stateRank,
+  paneRank,
+  sortRows,
   type DisplayLine,
   type Row,
 } from "../bin/cc-status.ts";
@@ -1231,4 +1233,32 @@ test("stateRank: waiting > busy > idle > unknown", () => {
   expect(stateRank("waiting")).toBeGreaterThan(stateRank("busy"));
   expect(stateRank("busy")).toBeGreaterThan(stateRank("idle"));
   expect(stateRank("idle")).toBeGreaterThan(stateRank("unknown"));
+});
+
+test("paneRank: a just-finished idle ranks between idle and busy", () => {
+  expect(paneRank("idle", true)).toBeGreaterThan(paneRank("idle", false));
+  expect(paneRank("idle", true)).toBeLessThan(paneRank("busy", false));
+});
+
+test("paneRank: fresh only lifts idle, other states match stateRank", () => {
+  expect(paneRank("busy", true)).toBe(stateRank("busy"));
+  expect(paneRank("waiting", true)).toBe(stateRank("waiting"));
+  expect(paneRank("unknown", true)).toBe(stateRank("unknown"));
+  expect(paneRank("idle", false)).toBe(stateRank("idle"));
+});
+
+test("sortRows: a just-finished session outranks a stale-idle session", () => {
+  const rows = [
+    row({ session: "astale", paneId: "%1", state: "idle", fresh: false }),
+    row({ session: "zfresh", paneId: "%2", state: "idle", fresh: true }),
+  ];
+  expect(sortRows(rows).map((r) => r.session)).toEqual(["zfresh", "astale"]);
+});
+
+test("sortRows: a busy session still outranks a just-finished session", () => {
+  const rows = [
+    row({ session: "afresh", paneId: "%1", state: "idle", fresh: true }),
+    row({ session: "zbusy", paneId: "%2", state: "busy", fresh: false }),
+  ];
+  expect(sortRows(rows).map((r) => r.session)).toEqual(["zbusy", "afresh"]);
 });

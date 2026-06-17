@@ -789,14 +789,15 @@ export function renderFrame(visible: DisplayLine[], cursorPane: string, cols: nu
 /**
  * Sort rank for a pane state — higher is more urgent. Drives the always-on
  * state-priority session ordering: waiting (blocking prompt) > busy > idle >
- * unknown (first-frame placeholder). Pure.
+ * unknown (first-frame placeholder). Leaves a gap at 2 for the freshly-idle
+ * "just finished" slot — see paneRank. Pure.
  */
 export function stateRank(s: Row["state"]): number {
   switch (s) {
     case "waiting":
-      return 3;
+      return 4;
     case "busy":
-      return 2;
+      return 3;
     case "idle":
       return 1;
     case "unknown":
@@ -805,15 +806,25 @@ export function stateRank(s: Row["state"]): number {
 }
 
 /**
+ * Urgency rank for a single pane, accounting for the "just finished" flag: a
+ * witnessed-fresh idle (green STATE column) outranks a stale idle but stays
+ * below busy — a finished agent wants a glance, not a row above one still
+ * working. Every other state ignores `fresh`. Pure.
+ */
+export function paneRank(state: Row["state"], fresh: boolean): number {
+  if (state === "idle" && fresh) return 2; // between idle (1) and busy (3)
+  return stateRank(state);
+}
+
+/**
  * Panes + captured screens → sorted Row[]. Identity is the pane id, so two
- * Claudes in the same session stay distinct. Sorted so the most-urgent session
- * rises first: by each session's highest pane state rank (waiting > busy > idle
- * > unknown), then session name, then window index. Same-session rows stay
- * contiguous (shared priority and name), so buildDisplay's grouping is
- * unaffected. The cursor is pane-tracked, so it follows its pane as the order
- * shifts. A never-before-seen pane is the `unknown` placeholder for one tick,
- * not a guessed state. Pure. When a session holds more than one pane, its label
- * gets a ⟨w<n>⟩ suffix.
+ * Claudes in the same session stay distinct. Sorted via sortRows so the
+ * most-urgent session rises first. Here every row is still `fresh: false`
+ * (freshness is computed later in refresh()), so the freshly-idle slot only
+ * takes effect on refresh's re-sort. The cursor is pane-tracked, so it follows
+ * its pane as the order shifts. A never-before-seen pane is the `unknown`
+ * placeholder for one tick, not a guessed state. Pure. When a session holds
+ * more than one pane, its label gets a ⟨w<n>⟩ suffix.
  */
 export function buildRows(
   panes: Pane[],
@@ -823,12 +834,10 @@ export function buildRows(
 ): Row[] {
   const counts = new Map<string, number>();
   for (const p of panes) counts.set(p.session, (counts.get(p.session) ?? 0) + 1);
-  const sessionPriority = new Map<string, number>();
   const built = panes.map((p) => {
     const cur = curScreens.get(p.paneId) ?? "";
     const prev = prevScreens.get(p.paneId); // undefined on first observation
     const { state, timer } = reconcileState(p.hookState, prev, cur);
-    sessionPriority.set(p.session, Math.max(sessionPriority.get(p.session) ?? 0, stateRank(state)));
     const label = (counts.get(p.session) ?? 0) > 1 ? `${p.session} ⟨w${p.windowIndex}⟩` : p.session;
     return {
       session: p.session,
@@ -849,7 +858,23 @@ export function buildRows(
       ctxBand: "dim" as CtxBand, // annotate so the map() literal doesn't widen to string
     };
   });
-  return built.sort(
+  return sortRows(built);
+}
+
+/**
+ * Order rows so the most-urgent session rises first: by each session's highest
+ * pane rank (waiting > busy > fresh-idle > idle > unknown), then session name,
+ * then window index. A session floats by its top pane (paneRank's MAX), so
+ * same-session rows share a priority and stay contiguous — buildDisplay's
+ * grouping is unaffected. Sorts in place and returns the array. `fresh` is set
+ * after buildRows in refresh(), so refresh re-runs this once it is known. Pure.
+ */
+export function sortRows(rows: Row[]): Row[] {
+  const sessionPriority = new Map<string, number>();
+  for (const r of rows) {
+    sessionPriority.set(r.session, Math.max(sessionPriority.get(r.session) ?? 0, paneRank(r.state, r.fresh)));
+  }
+  return rows.sort(
     (a, b) =>
       (sessionPriority.get(b.session) ?? 0) - (sessionPriority.get(a.session) ?? 0) ||
       a.session.localeCompare(b.session) ||
@@ -1322,6 +1347,7 @@ async function refresh(): Promise<void> {
       }
     }
   }
+  sortRows(state.rows); // re-sort now that `fresh` is known — "just finished" lifts above stale idle
 
   for (const r of state.rows) r.git = state.gitCache.get(paneCwd.get(r.paneId) ?? "") ?? null;
   void sweepGit(now, [...new Set(panes.map((p) => p.path))]);
