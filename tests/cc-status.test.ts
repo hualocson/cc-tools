@@ -23,6 +23,7 @@ import {
   SELECT_BG,
   spawnArgv,
   spawnPopupArgs,
+  compactPopupArgs,
   fishPath,
   type DisplayLine,
   type Row,
@@ -1085,4 +1086,22 @@ test("formatRow: PR fragment truncated off a narrow row emits no CI color", () =
   const line = formatRow(r, false, 10)[0]; // too narrow for the fragment to survive
   expect(stripAnsi(line)).not.toContain("704");
   expect(line).not.toContain("\x1b[32m"); // no green misfire onto leftover text
+});
+
+describe("compactPopupArgs", () => {
+  const args = compactPopupArgs("/tmp/cc-compact-x", "bp#704", "~/w/cc-tools");
+  test("is a rounded display-popup titled for compaction", () => {
+    expect(args[0]).toBe("display-popup");
+    expect(args).toContain("rounded");
+    expect(args.join(" ")).toContain("compact");
+  });
+  test("passes tmp/session/cwd positionally, never spliced into the script", () => {
+    expect(args.slice(-3)).toEqual(["/tmp/cc-compact-x", "bp#704", "~/w/cc-tools"]);
+  });
+  test("mentions the three-step sequence so the user knows what fires", () => {
+    const script = args.join(" ");
+    expect(script).toContain("session-handoff");
+    expect(script).toContain("clear");
+    expect(script).toContain("resume");
+  });
 });
