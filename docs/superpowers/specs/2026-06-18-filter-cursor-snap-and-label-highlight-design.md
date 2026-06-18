@@ -71,8 +71,14 @@ Resulting semantics:
    `fuzzyScore`.
 
 2. **`HIGHLIGHT_FG`** — new color constant beside `SELECT_BG`:
-   `"\x1b[1m\x1b[38;2;250;179;135m"` (bold + Catppuccin Peach `#fab387`,
-   truecolor). Per project rule, a named constant, never a scattered literal.
+   `"\x1b[1;38;2;250;179;135m"` (bold + Catppuccin Peach `#fab387`, truecolor).
+   Per project rule, a named constant, never a scattered literal. Matched runs
+   open with `HIGHLIGHT_FG` and close with `\x1b[0m` — exactly like the existing
+   STATE/ctx/PR ranges in `styleRow1`. The SESSION label is rendered at default
+   weight (`styleRow1` leaves it uncolored), so there is no state-color
+   foreground in the label region to preserve, and `highlightRow` already
+   re-asserts `SELECT_BG` after every `\x1b[0m`, so a cursored highlighted row
+   keeps its stripe with no extra handling.
 
 3. **`formatRow` gains an optional `query` param**, threaded from `renderFrame`
    (which already receives the data it needs from `render()`). When `query` is
@@ -84,9 +90,9 @@ Resulting semantics:
    - Paint each matched run via the existing positional overpaint mechanism
      (`styleRow1` already overpaints code-point ranges for the ctx slot and PR
      fragment — extend it to accept highlight spans).
-   - Each Peach run ends with `\x1b[39m` (reset **foreground only**) so it does
-     not clobber the `SELECT_BG` stripe or dim attributes on a cursored row; the
-     row's state-color foreground is re-asserted after each run.
+   - Each Peach run opens with `HIGHLIGHT_FG` and closes with `\x1b[0m`, nesting
+     in `styleRow1`'s single code-point pass alongside the (disjoint) STATE, ctx,
+     and PR ranges.
 
    Grouped callers and list mode pass no `query` and are unaffected.
 
