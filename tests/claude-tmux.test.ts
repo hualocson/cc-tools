@@ -6,7 +6,7 @@ import { capturePane, ccPaste, classifyState, reconcileState, formatElapsed, for
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
-import { buildRows, formatBgCell, formatRow, idleTimerText, isFresh, SELECT_BG, stateText, trackIdle, type Row } from "../bin/cc-status.ts";
+import { BG_MONITOR_COLOR, BG_SHELL_COLOR, buildRows, formatBgCell, formatRow, idleTimerText, isFresh, SELECT_BG, stateText, trackIdle, type Row } from "../bin/cc-status.ts";
 import { GLYPHS } from "../src/glyphs.ts";
 import { mergeHooks } from "../scripts/install.ts";
 
@@ -653,6 +653,15 @@ test("formatRow: bg tokens sit contiguously right after the ctx % (placement)", 
   const plain = l1.replace(/\x1b\[[0-9;]*m/g, ""); // strip the ctx-band paint
   // only whitespace separates the % from the shell token, and the monitor token follows it
   expect(plain).toMatch(new RegExp(`45%\\s+${GLYPHS.bg.shell}2\\s+${GLYPHS.bg.monitor}1`));
+});
+
+test("formatRow: bg tokens keep their own colors (shell blue, monitor pink) through the painter", () => {
+  // ctxPct set so the ctx band also paints the % slot — the bg tokens must still
+  // carry their distinct colors, not be swallowed by the band.
+  const r: Row = { ...row("%1", "idle"), ctxPct: 45, ctxBand: "yellow", bgShellCount: 2, bgMonitorCount: 1 };
+  const [l1] = formatRow(r, false, 120);
+  expect(l1).toContain(`${BG_SHELL_COLOR}${GLYPHS.bg.shell}2`);
+  expect(l1).toContain(`${BG_MONITOR_COLOR}${GLYPHS.bg.monitor}1`);
 });
 
 test("formatRow: a narrow row reserves room for bg tokens and never overruns", () => {
@@ -1463,9 +1472,11 @@ test("liveBgTaskIds + liveBgCounts: a held-open output file reads as running, a 
   }
 });
 
-test("formatBgCell: empty at 0/0; shell, monitor, and both tokens otherwise", () => {
+test("formatBgCell: empty at 0/0; shell (blue), monitor (pink), and both tokens otherwise", () => {
+  const sh = (n: number) => ` ${BG_SHELL_COLOR}${GLYPHS.bg.shell}${n}\x1b[0m`;
+  const mon = (n: number) => ` ${BG_MONITOR_COLOR}${GLYPHS.bg.monitor}${n}\x1b[0m`;
   expect(formatBgCell(0, 0)).toBe("");
-  expect(formatBgCell(2, 0)).toBe(` ${GLYPHS.bg.shell}2`);
-  expect(formatBgCell(0, 1)).toBe(` ${GLYPHS.bg.monitor}1`);
-  expect(formatBgCell(2, 1)).toBe(` ${GLYPHS.bg.shell}2 ${GLYPHS.bg.monitor}1`);
+  expect(formatBgCell(2, 0)).toBe(sh(2));
+  expect(formatBgCell(0, 1)).toBe(mon(1));
+  expect(formatBgCell(2, 1)).toBe(sh(2) + mon(1));
 });

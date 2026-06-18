@@ -85,6 +85,13 @@ const IDLE_COARSE_AFTER_MS = 10 * 60_000; // ≥ this: drop seconds from the ela
 const FRESH_COLOR = "\x1b[32m"; // green — STATE-column color for a freshly-idle ("just finished") row
 const BUSY_COLOR = "\x1b[34m"; // blue — STATE-column color for an actively-working row
 
+// Background-task token colors: live shells blue, live Monitors pink — each token
+// self-colors (so they read distinctly regardless of the ctx band beside them).
+// Truecolor (Catppuccin Blue/Pink), like SELECT_BG; needs a truecolor terminal.
+// Exported so tests assert the constants.
+export const BG_SHELL_COLOR = "\x1b[38;2;137;180;250m"; // Catppuccin Blue (#89b4fa)
+export const BG_MONITOR_COLOR = "\x1b[38;2;245;194;231m"; // Catppuccin Pink (#f5c2e7)
+
 // Cursor-row highlight. Selection is shown on the BACKGROUND channel so the
 // foreground state colors (STATE glyph, ctx band, dim metrics) survive under the
 // cursor — a waiting row stays yellow, a busy row stays blue, on a gray stripe.
@@ -116,12 +123,15 @@ export function formatCtxSlot(pct: number | null): string {
 }
 // Live background-task tokens shown immediately after the ctx slot: shell count
 // then monitor count, each only when > 0. Each token is led by a space so it
-// separates from the % (and from each other); "" when nothing is live. Plain
-// text — the row renderer paints it with the ctx band. Glyphs: GLYPHS.bg.
+// separates from the % (and from each other); "" when nothing is live. Each token
+// self-colors — shells blue, Monitors pink — and resets, so the colors survive
+// independently of the ctx band the row painter applies to the % slot beside them.
+// The glyph and number stay contiguous (color precedes the glyph) so placement
+// assertions still match. Glyphs: GLYPHS.bg; colors: BG_SHELL_COLOR/BG_MONITOR_COLOR.
 export function formatBgCell(shells: number, monitors: number): string {
   let s = "";
-  if (shells > 0) s += ` ${GLYPHS.bg.shell}${shells}`;
-  if (monitors > 0) s += ` ${GLYPHS.bg.monitor}${monitors}`;
+  if (shells > 0) s += ` ${BG_SHELL_COLOR}${GLYPHS.bg.shell}${shells}\x1b[0m`;
+  if (monitors > 0) s += ` ${BG_MONITOR_COLOR}${GLYPHS.bg.monitor}${monitors}\x1b[0m`;
   return s;
 }
 /**
@@ -519,8 +529,7 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
     const win = `[w${r.windowIndex}]`; // bracketed window tag
     // reserved slot after the w<n> tag: 2-cell gap + 4-cell % + 2-cell gap, so the
     // % never butts against the inline doing/prompt text that follows on this line.
-    const bgCell = formatBgCell(r.bgShellCount ?? 0, r.bgMonitorCount ?? 0);
-    const bgW = [...bgCell].length;
+    const bgCell = formatBgCell(r.bgShellCount ?? 0, r.bgMonitorCount ?? 0); // self-colored
     const ctxCell = CTX_GAP + formatCtxSlot(r.ctxPct) + bgCell + CTX_GAP; // bg tokens hug the %
     const ctxCellW = [...ctxCell.replace(/\x1b\[[0-9;]*m/g, "")].length;
     const compactCell = formatCompactCell(r.compact, r.armed ?? false, compactSpinner, r.ctxBand);
@@ -536,7 +545,7 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
     const styleLead = (s: string) => {
       const styled = styleRow1(s, stateColor(r.state, r.fresh), STATE_W, elapsedW + compactRawLen, {
         start: ctxStart,
-        width: CTX_SLOT_W + bgW,
+        width: CTX_SLOT_W, // bg tokens self-color now, so the band paints only the % slot
         ansi: ctxAnsi,
       });
       return selected ? highlightRow(styled) : styled;
@@ -579,8 +588,8 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   const compactRawLen = [...compactCell].length; // raw code points (includes ANSI escape chars)
   const ctxW = CTX_GAP.length + CTX_SLOT_W; // compact moved to the right cluster
   const rightW = metricsW + compactW; // display-cell budget for name (ANSI-stripped widths)
-  const bgCell = formatBgCell(r.bgShellCount ?? 0, r.bgMonitorCount ?? 0);
-  const bgW = [...bgCell].length;
+  const bgCell = formatBgCell(r.bgShellCount ?? 0, r.bgMonitorCount ?? 0); // self-colored
+  const bgW = dwidth(bgCell); // visible width (ignores the token color escapes)
   const nameBudget = Math.max(1, cols - STATE_W - markerW - ctxW - rightW - bgW);
   // A ghost prefixes the label for a cc-status-spawned auto-close session.
   const labelText = r.ephemeral ? `${GLYPHS.ephemeral} ${r.label}` : r.label;
@@ -604,7 +613,7 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   // lands correctly in the code-point array (which includes ANSI escape chars).
   const l1styled = styleRow1(l1plain, stateColor(r.state, r.fresh), STATE_W, metricsW + compactRawLen, {
     start: ctxStart,
-    width: CTX_SLOT_W + bgW,
+    width: CTX_SLOT_W, // bg tokens self-color now, so the band paints only the % slot
     ansi: ctxAnsi,
   }, prPaint);
   const l1 = selected ? highlightRow(l1styled) : l1styled;
