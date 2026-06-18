@@ -624,8 +624,9 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   // Filter-match highlight: paint the matched subsequence of the DISPLAYED label
   // (post-truncation) in Peach. Recomputed against `name` itself, not the field
   // that won the filter score, so it only ever colors chars actually on screen.
-  // Positions are offset into the label region (start STATE_W + markerW), which is
-  // disjoint from styleRow1's STATE-gutter / ctx-slot / metrics-tail / PR ranges.
+  // Positions are offset into the label region (start STATE_W + markerW code points).
+  // stateCell() emits only single-cell ASCII, so STATE_W cells == STATE_W code points
+  // here; the region is disjoint from styleRow1's gutter / ctx-slot / tail / PR ranges.
   const hlPositions = query ? matchPositions(query, name) : null;
   const highlight = hlPositions && hlPositions.length
     ? { positions: hlPositions.map((p) => STATE_W + markerW + p), ansi: HIGHLIGHT_FG }

@@ -137,6 +137,11 @@ test("formatRow: a selected, highlighted row keeps both stripe and Peach", () =>
   expect(l1).toContain(HIGHLIGHT_FG); // and the match is still painted
 });
 
+test("formatRow: ephemeral row highlights the label chars, not the ghost glyph", () => {
+  const [l1] = formatRow(row({ label: "bp#710", ephemeral: true }), false, 80, false, "", "", "bp7");
+  expect(l1).toContain(HIGHLIGHT_FG);
+});
+
 test("formatRow: the calling session is tagged (you) on line 2", () => {
   const [, l2] = formatRow(row({ isSelf: true }), false, 80);
   expect(l2).toContain("(you)");
