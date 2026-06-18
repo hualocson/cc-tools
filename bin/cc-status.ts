@@ -1294,7 +1294,13 @@ async function refresh(): Promise<void> {
       }
     }),
   );
-  state.rows = buildRows(panes, state.prevScreens, cur, state.selfPane);
+  // Build into a LOCAL array, fully populate it, and only swap it into
+  // state.rows at the very end. The spin timer repaints between refreshes
+  // (and only while a row is busy), so if it read state.rows mid-population it
+  // would paint half-filled rows — blank ctx/doing and missing bg tokens — then
+  // snap back, i.e. flicker. Keeping the prior frame live until `next` is whole
+  // means any repaint during the async gap shows the last good frame.
+  const next = buildRows(panes, state.prevScreens, cur, state.selfPane);
   state.prevScreens = cur;
 
   const paneCwd = new Map(panes.map((p) => [p.paneId, p.path]));
@@ -1306,7 +1312,7 @@ async function refresh(): Promise<void> {
   // disambiguate a shared cwd — degrade to pane_title there).
   const paneTranscript = new Map(panes.map((p) => [p.paneId, p.transcript]));
   await Promise.all(
-    state.rows.map(async (r) => {
+    next.map(async (r) => {
       let tpath = paneTranscript.get(r.paneId);
       if (!tpath) {
         const cwd = paneCwd.get(r.paneId) ?? "";
@@ -1348,7 +1354,7 @@ async function refresh(): Promise<void> {
   // already-idle (prev not busy/waiting), unseeded, WITHOUT a hook timestamp, on a unique cwd.
   const mtimeCache = new Map<string, number | null>();
   await Promise.all(
-    state.rows
+    next
       .filter((r) => {
         if (r.state !== "idle" || state.idleSince.has(r.paneId)) return false;
         const prev = state.prevState.get(r.paneId);
@@ -1362,7 +1368,7 @@ async function refresh(): Promise<void> {
       }),
   );
   trackIdle(
-    state.rows,
+    next,
     paneCwd,
     state.prevState,
     state.idleSince,
@@ -1371,7 +1377,7 @@ async function refresh(): Promise<void> {
     (cwd) => mtimeCache.get(cwd) ?? null,
     (paneId) => hookAt.get(paneId) ?? null,
   );
-  for (const r of state.rows) {
+  for (const r of next) {
     if (r.state === "idle") {
       const since = state.idleSince.get(r.paneId);
       if (since !== undefined) {
@@ -1380,16 +1386,18 @@ async function refresh(): Promise<void> {
       }
     }
   }
-  sortRows(state.rows); // re-sort now that `fresh` is known — "just finished" lifts above stale idle
+  sortRows(next); // re-sort now that `fresh` is known — "just finished" lifts above stale idle
 
-  for (const r of state.rows) r.git = state.gitCache.get(paneCwd.get(r.paneId) ?? "") ?? null;
+  for (const r of next) r.git = state.gitCache.get(paneCwd.get(r.paneId) ?? "") ?? null;
   void sweepGit(now, [...new Set(panes.map((p) => p.path))]);
-  for (const r of state.rows) r.pr = state.prCache.get(paneCwd.get(r.paneId) ?? "") ?? null;
+  for (const r of next) r.pr = state.prCache.get(paneCwd.get(r.paneId) ?? "") ?? null;
   void sweepPr(now, [...new Set(panes.map((p) => p.path))]);
 
-  await compactDriver.tick(state.rows, now);
-  for (const r of state.rows) r.compact = compactDriver.renderStep(r.paneId);
+  await compactDriver.tick(next, now);
+  for (const r of next) r.compact = compactDriver.renderStep(r.paneId);
 
+  // Whole now: publish the populated frame in one swap, then repaint.
+  state.rows = next;
   if (state.mode === "list" || state.mode === "filter") reparkCursor();
   render();
 }
