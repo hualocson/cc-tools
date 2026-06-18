@@ -510,7 +510,7 @@ function styleRow1(
  * (SELECT_BG) ACROSS those colors — a cursored row keeps its state color, gaining a
  * gray highlight rather than being recolored. Pure.
  */
-export function formatRow(r: Row, selected: boolean, cols: number, grouped = false, spinner = "", compactSpinner = ""): string[] {
+export function formatRow(r: Row, selected: boolean, cols: number, grouped = false, spinner = "", compactSpinner = "", query = ""): string[] {
   const you = r.isSelf ? " (you)" : "";
   // Loading spinner — prefixed to the BUSY agent-action line so it reads as in-motion.
   const spin = r.state === "busy" && spinner ? spinner + " " : "";
@@ -621,6 +621,15 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
   const nLine = [...l1plain].length;
   const ciClr = r.pr ? ciColor(r.pr.ci) : "";
   const prPaint = prW > 0 && ciClr && l1plain.endsWith(prCell + compactCell) ? { start: nLine - compactRawLen - prW, width: prW, ansi: "\x1b[0m" + ciClr } : undefined;
+  // Filter-match highlight: paint the matched subsequence of the DISPLAYED label
+  // (post-truncation) in Peach. Recomputed against `name` itself, not the field
+  // that won the filter score, so it only ever colors chars actually on screen.
+  // Positions are offset into the label region (start STATE_W + markerW), which is
+  // disjoint from styleRow1's STATE-gutter / ctx-slot / metrics-tail / PR ranges.
+  const hlPositions = query ? matchPositions(query, name) : null;
+  const highlight = hlPositions && hlPositions.length
+    ? { positions: hlPositions.map((p) => STATE_W + markerW + p), ansi: HIGHLIGHT_FG }
+    : undefined;
   // Always style line 1 with its state/ctx colors; selection adds the background
   // stripe on top so those foreground colors survive under the cursor. The whole
   // right cluster (git tail + compact cell) is dimmed as one unit; pass the raw
@@ -630,7 +639,7 @@ export function formatRow(r: Row, selected: boolean, cols: number, grouped = fal
     start: ctxStart,
     width: CTX_SLOT_W, // bg tokens self-color now, so the band paints only the % slot
     ansi: ctxAnsi,
-  }, prPaint);
+  }, prPaint, highlight);
   const l1 = selected ? highlightRow(l1styled) : l1styled;
 
   const elapsedCell = r.timer ? "  " + r.timer : "";
@@ -800,7 +809,7 @@ export function headerLine(cols: number): string {
  * popup; 0 (the default) means no padding — preserves the legacy frame exactly.
  * Pure: returns the string, writing is the caller's job.
  */
-export function renderFrame(visible: DisplayLine[], cursorPane: string, cols: number, footer: string[], bodyHeight = 0, spinner = "", compactSpinner = ""): string {
+export function renderFrame(visible: DisplayLine[], cursorPane: string, cols: number, footer: string[], bodyHeight = 0, spinner = "", compactSpinner = "", query = ""): string {
   const lines: string[] = [headerLine(cols)];
   if (visible.length === 0) {
     lines.push(truncate("  no Claude sessions running", cols));
@@ -810,7 +819,7 @@ export function renderFrame(visible: DisplayLine[], cursorPane: string, cols: nu
         lines.push(formatHeader(d, cols));
       } else {
         // formatRow returns 2–3 lines (3 when busy-with-a-prompt); push them all.
-        for (const l of formatRow(d.row, d.row.paneId === cursorPane, cols, d.grouped, spinner, compactSpinner)) lines.push(l);
+        for (const l of formatRow(d.row, d.row.paneId === cursorPane, cols, d.grouped, spinner, compactSpinner, query)) lines.push(l);
       }
     }
   }
@@ -1272,7 +1281,7 @@ function render(): void {
   }
   const spinner = SPIN_FRAMES[state.spin % SPIN_FRAMES.length];
   const compactSpinner = COMPACT_SPIN_FRAMES[state.spin % COMPACT_SPIN_FRAMES.length];
-  OUT.write(renderFrame(visible, state.cursorPane, cols, f, bodyHeight, spinner, compactSpinner));
+  OUT.write(renderFrame(visible, state.cursorPane, cols, f, bodyHeight, spinner, compactSpinner, state.query));
 }
 
 /**

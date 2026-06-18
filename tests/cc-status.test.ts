@@ -116,6 +116,27 @@ test("HIGHLIGHT_FG is a non-empty truecolor escape distinct from SELECT_BG", () 
   expect(HIGHLIGHT_FG).not.toBe(SELECT_BG);
 });
 
+test("formatRow: filter query highlights the matched label chars in Peach", () => {
+  const [l1] = formatRow(row({ label: "bp#710" }), false, 80, false, "", "", "bp7");
+  expect(l1).toContain(HIGHLIGHT_FG); // matched chars are painted
+});
+
+test("formatRow: no query leaves the label unhighlighted", () => {
+  const [l1] = formatRow(row({ label: "bp#710" }), false, 80);
+  expect(l1).not.toContain(HIGHLIGHT_FG);
+});
+
+test("formatRow: a non-matching query paints no highlight", () => {
+  const [l1] = formatRow(row({ label: "bp#710" }), false, 80, false, "", "", "zzz");
+  expect(l1).not.toContain(HIGHLIGHT_FG);
+});
+
+test("formatRow: a selected, highlighted row keeps both stripe and Peach", () => {
+  const [l1] = formatRow(row({ label: "bp#710" }), true, 80, false, "", "", "bp7");
+  expect(l1).toContain(SELECT_BG);   // cursor stripe survives
+  expect(l1).toContain(HIGHLIGHT_FG); // and the match is still painted
+});
+
 test("formatRow: the calling session is tagged (you) on line 2", () => {
   const [, l2] = formatRow(row({ isSelf: true }), false, 80);
   expect(l2).toContain("(you)");
