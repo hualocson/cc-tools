@@ -23,6 +23,7 @@ import {
   parseTranscriptTail,
   liveBgCounts,
   bgTasksDir,
+  type BgCounts,
   type Pane,
   reconcileState,
   requireTmux,
@@ -267,6 +268,7 @@ const IDLE_GLYPH = GLYPHS.state.idle; // STATE glyph for a normal (settled) idle
 const SCROLLOFF = 1; // viewport: keep this many context rows past the cursor before scrolling
 const GIT_REFRESH_MS = 10_000; // git status is swept at most this often, off the render path
 const PR_REFRESH_MS = 30_000; // PR/CI status swept at most this often (network; slower than git)
+const BG_REFRESH_MS = 2_000; // background-task liveness (lsof) swept at most this often, off the render path
 const SPIN_FRAMES = GLYPHS.spinner; // braille loading spinner frames
 const COMPACT_SPIN_FRAMES = GLYPHS.compactSpinner; // distinct spinner for in-flight compact
 const SPIN_MS = 120; // spinner animation cadence (the 1s refresh tick is too slow to read as motion)
@@ -1095,6 +1097,9 @@ const state = {
   prCache: new Map<string, PrState | null>(), // worktree path → open-PR CI status (or null)
   prSweepAt: 0, // epoch ms of the last PR sweep
   prSweeping: false, // a PR sweep is in flight (prevents overlap)
+  bgCache: new Map<string, BgCounts>(), // pane id → live background-task counts
+  bgSweepAt: 0, // epoch ms of the last background-task liveness sweep
+  bgSweeping: false, // a bg sweep is in flight (prevents overlap)
   confirmKind: "send" as "send" | "quit", // what the confirm prompt is asking about
 };
 
@@ -1281,6 +1286,39 @@ async function sweepPr(now: number, paths: string[]): Promise<void> {
   render();
 }
 
+/** One pane's background-task liveness inputs for a sweepBg pass. */
+interface BgSweepItem {
+  paneId: string;
+  tasksDir: string;
+  shellIds: string[];
+  monitorIds: string[];
+}
+
+/**
+ * Refresh the background-task liveness cache for the given panes, at most once per
+ * BG_REFRESH_MS and never overlapping. Each item's lsof (over its candidate output
+ * files) runs here — OFF the per-row refresh await — so a slow lsof can't widen the
+ * gap during which the spin timer would repaint half-built rows. Writes state.bgCache
+ * (read synchronously by refresh); repaints when done; prunes panes no longer present.
+ */
+async function sweepBg(now: number, items: BgSweepItem[]): Promise<void> {
+  if (state.bgSweeping || now - state.bgSweepAt < BG_REFRESH_MS) return;
+  state.bgSweeping = true;
+  state.bgSweepAt = now;
+  try {
+    await Promise.all(
+      items.map(async (it) => {
+        state.bgCache.set(it.paneId, await liveBgCounts(it.tasksDir, it.shellIds, it.monitorIds));
+      }),
+    );
+    const live = new Set(items.map((it) => it.paneId));
+    for (const k of [...state.bgCache.keys()]) if (!live.has(k)) state.bgCache.delete(k);
+  } finally {
+    state.bgSweeping = false;
+  }
+  render();
+}
+
 async function refresh(): Promise<void> {
   state.flash = ""; // clear last tick's flash (it showed for ~one refresh cycle)
   const panes = await claudePanes();
@@ -1311,6 +1349,9 @@ async function refresh(): Promise<void> {
   // in the cwd, but ONLY when the cwd holds exactly one Claude (newest-mtime can't
   // disambiguate a shared cwd — degrade to pane_title there).
   const paneTranscript = new Map(panes.map((p) => [p.paneId, p.transcript]));
+  // Background-task liveness inputs collected here, then handed to the throttled
+  // sweepBg AFTER this loop — the slow lsof never sits on the per-row await path.
+  const bgItems: BgSweepItem[] = [];
   await Promise.all(
     next.map(async (r) => {
       let tpath = paneTranscript.get(r.paneId);
@@ -1327,20 +1368,18 @@ async function refresh(): Promise<void> {
       r.prompt = info ? info.prompt : "";
       r.ctxPct = info ? ctxPct(info.ctxTokens, info.model) : null;
       r.ctxBand = r.ctxPct == null ? "dim" : ctxBand(r.ctxPct);
-      // Live (running-now) background-task counts: the transcript gives candidate
-      // ids by kind; an lsof on their output files filters to those still running
-      // (a done task's file is closed, so it stops counting). Only pay the lsof
-      // when this session actually started background work.
+      // Live (running-now) background-task counts: read from the cache the
+      // throttled sweepBg fills (an lsof over candidate output files — a done
+      // task's file is closed, so it stops counting). Reading the cache here keeps
+      // lsof off this await path; the candidate ids/dir are queued for the sweep.
+      const bg = state.bgCache.get(r.paneId) ?? { shells: 0, monitors: 0 };
+      r.bgShellCount = bg.shells;
+      r.bgMonitorCount = bg.monitors;
       const bgDir = info && tpath && (info.bgShellIds.length || info.bgMonitorIds.length)
         ? bgTasksDir(tpath, process.getuid?.() ?? 0)
         : null;
       if (info && bgDir) {
-        const bg = await liveBgCounts(bgDir, info.bgShellIds, info.bgMonitorIds);
-        r.bgShellCount = bg.shells;
-        r.bgMonitorCount = bg.monitors;
-      } else {
-        r.bgShellCount = 0;
-        r.bgMonitorCount = 0;
+        bgItems.push({ paneId: r.paneId, tasksDir: bgDir, shellIds: info.bgShellIds, monitorIds: info.bgMonitorIds });
       }
       r.armed = armCompact(r.ctxPct);
     }),
@@ -1392,6 +1431,7 @@ async function refresh(): Promise<void> {
   void sweepGit(now, [...new Set(panes.map((p) => p.path))]);
   for (const r of next) r.pr = state.prCache.get(paneCwd.get(r.paneId) ?? "") ?? null;
   void sweepPr(now, [...new Set(panes.map((p) => p.path))]);
+  void sweepBg(now, bgItems);
 
   await compactDriver.tick(next, now);
   for (const r of next) r.compact = compactDriver.renderStep(r.paneId);
