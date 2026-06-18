@@ -1054,7 +1054,7 @@ export function fuzzyScore(query: string, text: string): number | null {
 
 /**
  * Code-point indices of a greedy left-to-right subsequence match of `query` in
- * `text` (same walk as `fuzzyScore`), case-insensitive. Returns `null` when
+ * `text` (same greedy subsequence logic as `fuzzyScore`), case-insensitive. Returns `null` when
  * `query` is not a subsequence, `[]` for an empty query (nothing to highlight).
  * Indices count CODE POINTS, not UTF-16 units, so they line up with the
  * code-point column math the renderer uses. Pure.

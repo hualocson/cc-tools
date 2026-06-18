@@ -141,6 +141,10 @@ test("formatRow: a selected, highlighted row keeps both stripe and Peach", () =>
 test("formatRow: ephemeral row highlights the label chars, not the ghost glyph", () => {
   const [l1] = formatRow(row({ label: "bp#710", ephemeral: true }), false, 80, false, "", "", "bp7");
   expect(l1).toContain(HIGHLIGHT_FG);
+  // The Peach run must open on the first matched LABEL char ("b"), not the ghost
+  // glyph prefix — so the char immediately after the first highlight escape is "b".
+  expect(l1.split(HIGHLIGHT_FG)[1]?.[0]).toBe("b");
+  expect(l1).toContain(GLYPHS.ephemeral); // ghost still rendered, just unhighlighted
 });
 
 test("formatRow: the calling session is tagged (you) on line 2", () => {
