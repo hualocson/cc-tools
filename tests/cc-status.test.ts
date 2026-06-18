@@ -19,6 +19,7 @@ import {
   viewport,
   fuzzyScore,
   filterRows,
+  matchPositions,
   decodeKey,
   SELECT_BG,
   spawnArgv,
@@ -836,6 +837,25 @@ test("filterRows: ranks the better match first", () => {
   const tight = row({ paneId: "%t", label: "bp#704", session: "bp#704", path: "/bp" });
   const loose = row({ paneId: "%l", label: "backup-please", session: "backup-please", path: "/x" });
   expect(filterRows([loose, tight], "bp").map((r) => r.paneId)).toEqual(["%t", "%l"]);
+});
+
+describe("matchPositions", () => {
+  test("returns ascending code-point indices of a greedy subsequence match", () => {
+    expect(matchPositions("bp7", "bp#710")).toEqual([0, 1, 3]);
+  });
+  test("returns null when the query is not a subsequence", () => {
+    expect(matchPositions("zz", "bp#710")).toBeNull();
+  });
+  test("an empty query matches nothing to highlight", () => {
+    expect(matchPositions("", "bp#710")).toEqual([]);
+  });
+  test("is case-insensitive", () => {
+    expect(matchPositions("BP", "bp#710")).toEqual([0, 1]);
+  });
+  test("indexes by code point, not UTF-16 unit, past a surrogate pair", () => {
+    // U+1F600 is a surrogate pair (2 UTF-16 units, 1 code point).
+    expect(matchPositions("x", "\u{1F600}x")).toEqual([1]);
+  });
 });
 
 test("decodeKey: readline-parsed keys pass through unchanged", () => {

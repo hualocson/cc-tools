@@ -1028,6 +1028,27 @@ export function fuzzyScore(query: string, text: string): number | null {
 }
 
 /**
+ * Code-point indices of a greedy left-to-right subsequence match of `query` in
+ * `text` (same walk as `fuzzyScore`), case-insensitive. Returns `null` when
+ * `query` is not a subsequence, `[]` for an empty query (nothing to highlight).
+ * Indices count CODE POINTS, not UTF-16 units, so they line up with the
+ * code-point column math the renderer uses. Pure.
+ */
+export function matchPositions(query: string, text: string): number[] | null {
+  if (query === "") return [];
+  const q = query.toLowerCase();
+  const t = [...text.toLowerCase()]; // code-point array
+  const pos: number[] = [];
+  let qi = 0;
+  for (let ti = 0; ti < t.length && qi < q.length; ti++) {
+    if (t[ti] !== q[qi]) continue;
+    pos.push(ti);
+    qi++;
+  }
+  return qi === q.length ? pos : null;
+}
+
+/**
  * Filter + rank rows for the `/` search. An empty/whitespace query returns the
  * input unchanged (preserves grouping order). Otherwise each row is scored by the
  * BEST fuzzyScore across its label, session, branch, and path; non-matches drop;
