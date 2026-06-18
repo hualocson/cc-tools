@@ -20,6 +20,7 @@ import {
   fuzzyScore,
   filterRows,
   matchPositions,
+  snapTarget,
   decodeKey,
   SELECT_BG,
   HIGHLIGHT_FG,
@@ -1313,4 +1314,24 @@ test("sortRows: a busy session still outranks a just-finished session", () => {
     row({ session: "zbusy", paneId: "%2", state: "busy", fresh: false }),
   ];
   expect(sortRows(rows).map((r) => r.session)).toEqual(["zbusy", "afresh"]);
+});
+
+describe("snapTarget", () => {
+  const rows = [row({ paneId: "%1", label: "alpha" }), row({ paneId: "%2", label: "bravo" })];
+
+  test("non-empty query returns the top-ranked match's pane", () => {
+    expect(snapTarget(rows, "bravo", "%1")).toBe("%2"); // bravo ranks first
+  });
+
+  test("empty query keeps a still-visible current pane (repark, no snap)", () => {
+    expect(snapTarget(rows, "", "%2")).toBe("%2");
+  });
+
+  test("empty query parks on the top row when the current pane is gone", () => {
+    expect(snapTarget(rows, "", "%9")).toBe("%1");
+  });
+
+  test("a non-matching non-empty query yields no pane", () => {
+    expect(snapTarget(rows, "zzz", "%1")).toBe("");
+  });
 });

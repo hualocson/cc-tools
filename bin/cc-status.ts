@@ -1508,6 +1508,24 @@ function reparkCursor(): void {
   if (!vis.some((r) => r.paneId === state.cursorPane)) state.cursorPane = vis[0]?.paneId ?? "";
 }
 
+/** The pane the cursor should land on after a filter-query edit. A non-empty
+ * query snaps to the top-ranked match (the ranking just re-sorted, so the best
+ * match is the natural landing spot). An empty query keeps the current pane if
+ * it is still visible, else parks on the top row — the existing repark semantics.
+ * Pure. */
+export function snapTarget(rows: Row[], query: string, currentPane: string): string {
+  const vis = filterRows(rows, query);
+  if (query.trim() !== "") return vis[0]?.paneId ?? "";
+  if (vis.some((r) => r.paneId === currentPane)) return currentPane;
+  return vis[0]?.paneId ?? "";
+}
+
+/** Apply snapTarget to live state after a query change (filter mode only, where
+ * visibleRows() === filterRows(state.rows, state.query)). */
+function snapCursorTop(): void {
+  state.cursorPane = snapTarget(state.rows, state.query, state.cursorPane);
+}
+
 function moveCursor(delta: number): void {
   const vis = visibleRows();
   const i = vis.findIndex((r) => r.paneId === state.cursorPane);
@@ -1817,10 +1835,10 @@ function onKey(
       moveCursor(-1);
     } else if (name === "backspace") {
       state.query = state.query.slice(0, -1);
-      reparkCursor();
+      snapCursorTop();
     } else if (str && !ctrl && !meta) {
       state.query += str;
-      reparkCursor();
+      snapCursorTop();
     } else {
       return;
     }
