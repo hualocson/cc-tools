@@ -1320,7 +1320,7 @@ describe("snapTarget", () => {
   const rows = [row({ paneId: "%1", label: "alpha" }), row({ paneId: "%2", label: "bravo" })];
 
   test("non-empty query returns the top-ranked match's pane", () => {
-    expect(snapTarget(rows, "bravo", "%1")).toBe("%2"); // bravo ranks first
+    expect(snapTarget(rows, "bravo", "%1")).toBe("%2"); // "bravo" is the only match, so filterRows ranks it at index 0
   });
 
   test("empty query keeps a still-visible current pane (repark, no snap)", () => {
@@ -1333,5 +1333,9 @@ describe("snapTarget", () => {
 
   test("a non-matching non-empty query yields no pane", () => {
     expect(snapTarget(rows, "zzz", "%1")).toBe("");
+  });
+
+  test("a whitespace-only query is treated as empty (reparks, no snap)", () => {
+    expect(snapTarget(rows, " ", "%2")).toBe("%2"); // filterRows trims blank → keep cursor
   });
 });

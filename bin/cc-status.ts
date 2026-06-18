@@ -1510,9 +1510,9 @@ function reparkCursor(): void {
 
 /** The pane the cursor should land on after a filter-query edit. A non-empty
  * query snaps to the top-ranked match (the ranking just re-sorted, so the best
- * match is the natural landing spot). An empty query keeps the current pane if
- * it is still visible, else parks on the top row — the existing repark semantics.
- * Pure. */
+ * match is the natural landing spot). An empty or whitespace-only query keeps the
+ * current pane if it is still visible, else parks on the top row — the existing
+ * repark semantics (filterRows treats a blank query as "match everything"). Pure. */
 export function snapTarget(rows: Row[], query: string, currentPane: string): string {
   const vis = filterRows(rows, query);
   if (query.trim() !== "") return vis[0]?.paneId ?? "";
