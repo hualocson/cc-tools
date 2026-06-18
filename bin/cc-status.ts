@@ -100,6 +100,13 @@ export const BG_MONITOR_COLOR = "\x1b[38;2;245;194;231m"; // Catppuccin Pink (#f
 // colors. Needs a truecolor terminal. Exported so tests assert the constant.
 export const SELECT_BG = "\x1b[48;2;69;71;90m";
 
+// Matched-character highlight for the `/` filter: bold Catppuccin Peach (#fab387)
+// foreground on the subsequence chars in the session label. A run closes with the
+// universal `\x1b[0m` reset (like styleRow1's other ranges), which highlightRow
+// re-asserts SELECT_BG after — so a cursored, highlighted row keeps its stripe.
+// Needs a truecolor terminal. Exported so tests assert the constant.
+export const HIGHLIGHT_FG = "\x1b[1;38;2;250;179;135m";
+
 /**
  * Wrap a full-width, already-styled line in the selection background. `\x1b[0m`
  * resets ALL attributes (background included), so re-assert SELECT_BG after every
@@ -444,7 +451,8 @@ function stateColor(s: Row["state"], fresh = false): string {
  * is what lets their open/close escape pairs nest safely in one pass; the optional
  * `pr` segment is a nested override at the tail end (its color clears the surrounding
  * dim and its trailing reset harmlessly also ends the dim, since it is the last tail
- * element). Pure.
+ * element). The optional `highlight` param paints a set of disjoint label code points
+ * (filter matches) as coalesced runs. Pure.
  */
 function styleRow1(
   line: string,
@@ -453,6 +461,7 @@ function styleRow1(
   metricsW: number,
   ctx?: { start: number; width: number; ansi: string },
   pr?: { start: number; width: number; ansi: string },
+  highlight?: { positions: number[]; ansi: string },
 ): string {
   const a = [...line];
   if (a.length === 0) return line;
@@ -462,13 +471,19 @@ function styleRow1(
   const headW = stateClr ? Math.min(stateW, tailStart) : 0; // STATE-colored prefix
   const paintCtx = !!(ctx && ctx.ansi && ctx.width > 0 && ctx.start >= 0 && ctx.start + ctx.width <= n);
   const paintPr = !!(pr && pr.ansi && pr.width > 0 && pr.start >= 0 && pr.start + pr.width <= n);
+  // Matched-char highlight: a set of in-range code-point columns, coalesced into
+  // runs as the walk crosses them. Disjoint from the STATE/ctx/PR ranges (those
+  // sit in the gutter, the ctx slot, and the tail; the highlight is in the label).
+  const hl = highlight && highlight.ansi ? new Set(highlight.positions.filter((p) => p >= 0 && p < n)) : null;
   let out = "";
   for (let i = 0; i < n; i++) {
     if (headW > 0 && i === 0) out += stateClr;
     if (paintCtx && i === ctx!.start) out += ctx!.ansi;
     if (hasTail && i === tailStart) out += "\x1b[2m";
     if (paintPr && i === pr!.start) out += pr!.ansi;
+    if (hl && hl.has(i) && !hl.has(i - 1)) out += highlight!.ansi; // run open
     out += a[i];
+    if (hl && hl.has(i) && !hl.has(i + 1)) out += "\x1b[0m"; // run close
     if (headW > 0 && i === headW - 1) out += "\x1b[0m";
     if (paintCtx && i === ctx!.start + ctx!.width - 1) out += "\x1b[0m";
     if (paintPr && i === pr!.start + pr!.width - 1) out += "\x1b[0m";

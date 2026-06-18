@@ -22,6 +22,7 @@ import {
   matchPositions,
   decodeKey,
   SELECT_BG,
+  HIGHLIGHT_FG,
   spawnArgv,
   spawnPopupArgs,
   compactPopupArgs,
@@ -108,6 +109,11 @@ test("formatRow: a selected busy row keeps its blue gutter under the stripe", ()
   const [l1] = formatRow(row({ state: "busy", timer: "53s" }), true, 80);
   expect(l1).toContain(SELECT_BG); // background highlight marks the cursor
   expect(l1).toContain("\x1b[34m"); // blue state color survives selection
+});
+
+test("HIGHLIGHT_FG is a non-empty truecolor escape distinct from SELECT_BG", () => {
+  expect(HIGHLIGHT_FG).toContain("\x1b[");
+  expect(HIGHLIGHT_FG).not.toBe(SELECT_BG);
 });
 
 test("formatRow: the calling session is tagged (you) on line 2", () => {
