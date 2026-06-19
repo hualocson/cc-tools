@@ -40,11 +40,17 @@ The note lives as a pane option, exactly like `@claude_state`:
 
 - **Write:** new `setPaneNote(paneId, text)` helper in `src/claude-tmux.ts`,
   next to `setPaneState` (src/claude-tmux.ts:471). One call:
-  `tmux set-option -p -t <paneId> @cc_note <text>`. Empty/cleared note unsets or
+  `tmux set-option -p -t <paneId> @cc_note <encoded text>`. Empty/cleared note
   sets it to the empty string.
 - **Read:** add `#{@cc_note}` to the existing `list-panes -a -F` format string in
-  `claudePanes()` (src/claude-tmux.ts:346–356), parsed into the `Pane` object
-  alongside `hookState`/`transcript`.
+  `claudePanes()` (src/claude-tmux.ts:346–356), parsed (and decoded) into the
+  `Pane` object alongside `hookState`/`transcript`.
+- **Multi-line safety:** a note can be multi-line (a TODO list), but
+  `list-panes -F` is tab-joined and newline-split, so a raw newline/tab in the
+  value would corrupt parsing. The value is therefore stored **backslash-escaped**
+  (`encodeNote`: `\` → `\\`, newline → `\n`, tab → `\t`) and decoded on read
+  (`decodeNote`). The stored option is always single-line; the full multi-line
+  note round-trips intact.
 
 Because it is pane-scoped, every pane — every window, every session, same pwd or
 not — gets an **independent** note for free. This is the answer to "multiple
@@ -120,27 +126,30 @@ A new key **`'`** (apostrophe) in **list mode** opens the cursor session's note
 in `$EDITOR`. This is both the read view and the editor; the full multi-line
 backlog is shown.
 
-Mechanic (suspend → edit → resume), the main risk surface of this feature:
+Mechanic — `tmux display-popup -E`, the existing `spawn()`/`compactKey()`
+pattern (bin/cc-status.ts:1604, 1667), **not** a manual raw-mode suspend. The
+popup is a separate tmux client that overlays the TUI and blocks until the editor
+exits, so the main process's raw mode and timers are never touched:
 
-1. **Suspend the TUI:** pause the refresh `setInterval` and the spin timer
-   (bin/cc-status.ts ~line 1887/1890); leave raw mode / restore cooked mode so
-   the editor owns the terminal.
-2. **Stage the note:** write the current note text to a temp file.
-3. **Run the editor:** spawn `$EDITOR <tmpfile>` inheriting stdio, so it draws
-   in the same tmux pane/popup; `await` its exit.
-4. **Commit:** read the temp file back; `setPaneNote(paneId, text)` + JSON
-   mirror. An **empty** file clears the note (unset `@cc_note`, drop the
+1. **Stage the note:** write the current note text to a temp file (seeds the
+   editor with the existing note).
+2. **Run the editor in a blocking popup:**
+   `tmux display-popup -E … sh -c '"${EDITOR:-vi}" "$1"' sh <tmpfile>`. The call
+   `await`s until the popup closes; `$EDITOR` is expanded inside the popup shell,
+   falling back to `vi`.
+3. **Commit:** read the temp file back; `setPaneNote(paneId, text)` + JSON
+   mirror. An **empty** file clears the note (`@cc_note` set to "", drop the
    session's JSON entry).
-5. **Resume:** re-enter raw mode, re-arm the timers, force a full redraw.
+4. **Repaint:** `render()` over the popup residue with the new preview.
 
 Failure modes the spec commits to handling:
 
-- `$EDITOR` unset → fall back to `vi`.
-- Editor exits non-zero, or is killed → treat as **cancel**: leave the existing
-  note unchanged, still fully restore raw mode + timers + redraw.
-- Any throw in steps 2–4 must still run the step-5 restore (terminal must never
-  be left in cooked mode with timers dead). Wrap in try/finally.
+- `$EDITOR` unset → fall back to `vi` (inside the popup shell).
+- Editor wrote nothing (dismissed) → the seed file is still the current note, so
+  it is re-saved unchanged (harmless); the note is not lost.
 - Temp file cleaned up after read regardless of outcome.
+- Because the popup is a separate client, no raw-mode/timer teardown-and-restore
+  is needed — eliminating that whole class of bug from the original mechanic.
 
 ## Keybinding summary
 
